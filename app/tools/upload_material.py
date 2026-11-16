@@ -61,6 +61,10 @@ PRODUCTS: tuple[Product, ...] = (
     Product("course-tarot", "Tarot-Learning-Package.zip", "Tarot-Learning-Package-Complete.zip",
             ("1 Books (PDF)/Tarot-Course-Syllabus-A5.pdf", "1 Books (PDF)/Tarot-Student-Workbook-A5.pdf",
              "1 Books (PDF)/Tarot-Question-Techniques-A5.pdf")),
+    Product("book-claude", "Old-Farts-Guide-to-Claude.zip", "Old_Farts_Guide_to_Claude_Launch_Kit.zip",
+            ("01_Books/Old_Farts_Guide_to_Claude_A5.pdf", "01_Books/Baba_Jis_Prompt_Book_A5.pdf")),
+    Product("book-love", "Old-Farts-Guide-to-Love-by-Numbers.zip", "Old-Farts-Guide-to-Love-by-Numbers_Launch-Kit.zip",
+            ("01 The Book/The-Old-Farts-Guide-to-Love-by-Numbers.pdf", "02 Book Guide/Book-Guide.pdf")),
     Product("book-vedic-sages", "Old-Farts-Guide-to-Vedic-Sages.zip", "Vedic-Sages-Set-Old-Farts-Collection.zip",
             ("1 Books (PDF)/Old-Farts-Guide-to-Vedic-Sages-A5.pdf", "1 Books (PDF)/Old-Farts-Guide-to-Mantras-A5.pdf")),
 )

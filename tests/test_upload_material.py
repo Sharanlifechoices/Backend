@@ -62,7 +62,7 @@ def test_every_product_maps_to_a_catalog_row_in_the_catalog_migrations():
     from pathlib import Path
 
     migrations = Path(__file__).resolve().parents[1] / "supabase" / "migrations"
-    sql = "".join((migrations / n).read_text(encoding="utf-8") for n in ("0008_courses_and_more_books.sql", "0010_vedic_sages.sql", "0012_prices_and_tarot.sql"))
+    sql = "".join((migrations / n).read_text(encoding="utf-8") for n in ("0008_courses_and_more_books.sql", "0010_vedic_sages.sql", "0012_prices_and_tarot.sql", "0014_claude_and_love_books.sql"))
     for p in um.PRODUCTS:
         assert f"('{p.item_id}'," in sql, p.item_id
 
@@ -85,8 +85,14 @@ def test_final_prices_migration_covers_known_items_and_tarot_ships_three_books()
     from pathlib import Path
 
     migrations = Path(__file__).resolve().parents[1] / "supabase" / "migrations"
-    known = "".join((migrations / n).read_text(encoding="utf-8") for n in ("0008_courses_and_more_books.sql", "0010_vedic_sages.sql", "0012_prices_and_tarot.sql"))
+    known = "".join((migrations / n).read_text(encoding="utf-8") for n in ("0008_courses_and_more_books.sql", "0010_vedic_sages.sql", "0012_prices_and_tarot.sql", "0014_claude_and_love_books.sql"))
     priced = re.findall(r"'((?:course|book)-[a-z0-9-]+)'", (migrations / "0012_prices_and_tarot.sql").read_text(encoding="utf-8"))
     assert priced and all(f"('{i}'," in known for i in priced)
     tarot = next(p for p in um.PRODUCTS if p.item_id == "course-tarot")
     assert tarot.members and len(tarot.members) == 3
+
+
+def test_claude_and_love_each_ship_the_book_plus_its_free_companion():
+    for item_id in ("book-claude", "book-love"):
+        p = next(p for p in um.PRODUCTS if p.item_id == item_id)
+        assert p.members and len(p.members) == 2 and not any("Printer" in m or "Interior" in m for m in p.members)
