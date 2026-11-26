@@ -15,6 +15,7 @@ SITE_LABEL = "www.my-lifechoices.com"
 CONTACT_EMAIL = "support@my-lifechoices.com"  # the one support address used in every email
 BOOK_SUBJECT = "Important: Welcome to the World of NumberSaysSo — Your Book Is Ready"
 BOOK_SUBJECT_SEARCH = "Welcome to the World of NumberSaysSo"  # what the checkout screen tells buyers to search for
+LOVE_BOOK_SUBJECT = "Your copy of The Old Fart's Guide to Love by Numbers is ready"
 
 
 def _layout(title: str, body_html: str, footer_html: str = "", support: bool = True) -> str:
@@ -100,6 +101,7 @@ def book_label(item: dict) -> str:
 
 
 _NUMEROLOGY_BOOK_ID = re.compile(r"^book-\d$")
+_LOVE_BOOK_ID = "book-love"
 
 
 def _is_numerology_book(item: dict) -> bool:
@@ -107,6 +109,10 @@ def _is_numerology_book(item: dict) -> bool:
     A line without an item_id is treated as one of them (the original behaviour)."""
     item_id = item.get("item_id")
     return item.get("type") == "book" and (item_id is None or bool(_NUMEROLOGY_BOOK_ID.match(item_id)))
+
+
+def _is_love_book(item: dict) -> bool:
+    return item.get("type") == "book" and item.get("item_id") == _LOVE_BOOK_ID
 
 
 def purchase_email(name: str, items: list[dict], total_label: str) -> tuple[str, str]:
@@ -151,6 +157,41 @@ def purchase_email(name: str, items: list[dict], total_label: str) -> tuple[str,
         else "**Your copy is ready —** here's your one-time, non-editable download link. It's yours alone, so save it somewhere safe once you've claimed it:"
     )
     if not numerology:
+        # Solo purchase of the Love by Numbers book gets its own warm, specific letter.
+        # A mixed cart (this book plus others) falls through to the generic letter below,
+        # since the step-by-step instructions only make sense standing alone.
+        if len(books) == 1 and _is_love_book(books[0]):
+            body = (
+                _letter(
+                    f"Dear {first_name(name)},",
+                    "Thank you, from the bottom of my old heart. Your copy of The Old Fart's Guide to Love by Numbers is ready "
+                    "and waiting for you.",
+                    "Whether you have been together five years or fifty, this little book is here to help the two of you speak "
+                    "more kindly, understand each other's ways, laugh a little more, and always make up before bedtime.",
+                    "**Your copy is ready —** here's your one-time, non-editable download link. It's yours alone, so save it "
+                    "somewhere safe once you've claimed it. (Your book and its little Book Guide are both inside.)",
+                )
+                + links
+                + _letter(
+                    "**Your first evening, in four easy steps**\n"
+                    "1. Put the kettle on. This is important.\n"
+                    "2. Add up the digits of your birth date until one number is left. That is your Number. Do the same for "
+                    "your partner.\n"
+                    "3. Read your love language in Chapter 3, then your partner's. Read theirs twice.\n"
+                    "4. Find your pair in Chapter 4, and agree on your safe word. We suggest \"Pineapple\".",
+                    "You will meet Jack and Jill along the way. Yes, those two. They are still together, they still go up that "
+                    "hill every morning, and these days they take the lift.",
+                    "**Want the whole picture?** The book gives you the language. A personal Compatibility Matrix reading gives "
+                    "you the whole conversation: both of your full matrices, your Together matrix, and remedies chosen just for "
+                    "the two of you.",
+                )
+                + f'<p><a style="color:{_GOLD}" href="{escape(booking_url(), quote=True)}">Book your reading</a></p>'
+                + _letter("P.S. If you are reading this together, go and make your partner a cup of tea. Chapter 3 will explain why.")
+                + session_html
+                + _signature("With love, laughter and reading glasses,")
+                + paid
+            )
+            return LOVE_BOOK_SUBJECT, _layout("", body, support=False)
         body = (
             _letter(
                 f"Namaste, {first_name(name)}.",
