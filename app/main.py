@@ -15,6 +15,7 @@ from app.core.request_logging import RequestLoggingMiddleware
 from app.modules.auth import router as auth_router
 from app.modules.cart import router as cart_router
 from app.modules.admin import router as admin_router
+from app.modules.admin import login as admin_login
 from app.modules.catalog import router as catalog_router
 from app.modules.downloads import router as downloads_router
 from app.modules.gallery import router as gallery_router
@@ -61,6 +62,7 @@ def create_app() -> FastAPI:
     app.include_router(unsubscribe_router.router)
     app.include_router(gallery_router.router)
     app.include_router(admin_router.router)
+    app.include_router(admin_login.router)
 
     @app.get("/health")
     async def health() -> dict:

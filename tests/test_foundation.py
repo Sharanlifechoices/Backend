@@ -47,6 +47,10 @@ def make_app():
     async def admin_only():
         return {"ok": True}
 
+    from app.modules.admin.team import Team, get_team
+    from tests.conftest import FakeTeamStore
+    team = Team(FakeTeamStore())
+    app.dependency_overrides[get_team] = lambda: team
     return app
 
 

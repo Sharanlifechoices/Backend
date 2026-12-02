@@ -42,6 +42,12 @@ class Settings(BaseSettings):
 
     # Admin (shared secret sent as X-Admin-Secret) and scheduled-job secret
     admin_secret: str = Field(default="", validation_alias="ADMIN_SECRET")
+    # Personal admin logins (see app/core/admin_auth.py). The token secret is optional: when empty a
+    # key derived from SUPABASE_SERVICE_ROLE_KEY is used. Changing it signs every admin out.
+    admin_token_secret: str = Field(default="", validation_alias="ADMIN_TOKEN_SECRET")
+    admin_session_hours: int = Field(default=12, validation_alias="ADMIN_SESSION_HOURS")
+    # Emergency switch: true keeps the shared ADMIN_SECRET working even after an owner has signed in personally.
+    admin_shared_secret_fallback: bool = Field(default=False, validation_alias="ADMIN_SHARED_SECRET_FALLBACK")
     jobs_secret: str = Field(default="", validation_alias="JOBS_SECRET")
     # Daily jobs stop starting new sends after this many seconds (cron callers time out around 30s)
     jobs_budget_seconds: float = 25.0

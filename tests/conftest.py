@@ -97,3 +97,39 @@ def orders_repo():
     app.dependency_overrides[get_orders_repo] = lambda: repo
     yield repo
     app.dependency_overrides.pop(get_orders_repo, None)
+
+
+class FakeTeamStore:
+    """Admin roles keyed by user id; `accounts` maps email -> user id (the profiles lookup)."""
+
+    def __init__(self) -> None:
+        self.roles: dict[str, dict] = {}
+        self.accounts: dict[str, str] = {}
+
+    def _email(self, user_id):
+        return next((e for e, u in self.accounts.items() if u == user_id), f"{user_id}@x.com")
+
+    def member(self, user_id):
+        from app.modules.admin.team import member_from
+        return member_from(user_id, self._email(user_id), {"lc_admin": self.roles.get(user_id)})
+
+    def members(self):
+        return [m for m in (self.member(u) for u in list(self.roles)) if m]
+
+    def user_id_for_email(self, email):
+        return self.accounts.get(email.lower())
+
+    def save(self, user_id, info):
+        if info is None:
+            self.roles.pop(user_id, None)
+        else:
+            self.roles[user_id] = dict(info)
+
+
+@pytest.fixture(autouse=True)
+def team():
+    from app.modules.admin.team import Team, get_team
+    t = Team(FakeTeamStore())
+    app.dependency_overrides[get_team] = lambda: t
+    yield t
+    app.dependency_overrides.pop(get_team, None)
