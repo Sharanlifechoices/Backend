@@ -40,6 +40,9 @@ class FakeCatalog:
     def get(self, item_id):
         return next((i for i in CATALOG if i["id"] == item_id), None)
 
+    def invalidate(self):
+        pass
+
 
 class FakeCart:
     def __init__(self):

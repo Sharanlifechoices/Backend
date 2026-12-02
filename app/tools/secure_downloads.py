@@ -4,6 +4,9 @@
     python -m app.tools.secure_downloads --apply        # copy files, update the catalog
     python -m app.tools.secure_downloads --make-bucket-private   # last step, after --apply
 
+The admin panel's "Secure book downloads" button (POST /admin/downloads/secure) runs the same
+steps on the server, where the keys already are, and locks the bucket only if every file moved.
+
 Reads SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY from the environment or the backend's .env file.
 Run it only after the backend with /downloads is live, because from then on buyers are sent
 /downloads links and never the file's own address.
@@ -78,6 +81,64 @@ def build_migration(done: list[dict]) -> str:
     return "\n".join(lines) + "\n"
 
 
+def fetch_rows(client: httpx.Client, base: str, headers: dict[str, str]) -> list[dict]:
+    types = ",".join(DELIVERABLE_TYPES)
+    resp = client.get(f"{base}/rest/v1/catalog_items", headers=headers,
+                      params={"select": "id,type,pdf_url", "type": f"in.({types})", "order": "id"})
+    resp.raise_for_status()
+    return resp.json()
+
+
+def secure_one(client: httpx.Client, base: str, headers: dict[str, str], step: dict) -> None:
+    """Copy (if needed) and relink one catalog row. Raises on any problem; the row then keeps its old link."""
+    if step["action"] == "copy":
+        got = client.get(step["pdf_url"], follow_redirects=True)
+        got.raise_for_status()
+        name = file_name_of(step["pdf_url"])
+        if not looks_like_file(got.content, name):
+            raise RuntimeError("the old address did not return the file")
+        if len(got.content) > MAX_FILE_BYTES:
+            raise RuntimeError("file is over the 50 MB limit")
+        path = f"{secrets.token_urlsafe(12)}/{name}"
+        ext = Path(name).suffix.lower()
+        up = client.post(f"{base}/storage/v1/object/{BUCKET}/{path}", content=got.content, timeout=600,
+                         headers={**headers, "Content-Type": _CONTENT_TYPES.get(ext, "application/octet-stream")})
+        if up.status_code not in (200, 201):
+            raise RuntimeError(f"upload HTTP {up.status_code}")
+        step["new"] = f"storage://{BUCKET}/{path}"
+    patch = client.patch(f"{base}/rest/v1/catalog_items", headers={**headers, "Prefer": "return=minimal"},
+                         params={"id": f"eq.{step['id']}"}, json={"pdf_url": step["new"]})
+    patch.raise_for_status()
+
+
+def make_bucket_private(client: httpx.Client, base: str, headers: dict[str, str]) -> bool:
+    resp = client.put(f"{base}/storage/v1/bucket/{BUCKET}", headers=headers, json={"public": False, "file_size_limit": MAX_FILE_BYTES})
+    return resp.status_code == 200
+
+
+def secure_all(lock_bucket: bool = True) -> dict:
+    """Everything in one go (used by the admin panel's button). The bucket is made private only when
+    every file is already behind the download links, so no buyer is ever left with a dead link."""
+    base, key = settings.supabase_url.rstrip("/"), settings.supabase_service_role_key
+    if not (base and key):
+        raise RuntimeError("SUPABASE_URL / SUPABASE_SERVICE_ROLE_KEY are not set")
+    headers = {"Authorization": f"Bearer {key}", "apikey": key}
+    report: dict = {"moved": [], "already_private": [], "failed": [], "bucket_private": False}
+    with httpx.Client(timeout=120) as client:
+        for step in plan(fetch_rows(client, base, headers)):
+            if step["action"] == "keep":
+                report["already_private"].append(step["id"])
+                continue
+            try:
+                secure_one(client, base, headers, step)
+                report["moved"].append(step["id"])
+            except Exception as exc:
+                report["failed"].append({"id": step["id"], "error": str(exc)[:200]})
+        if lock_bucket and not report["failed"]:
+            report["bucket_private"] = make_bucket_private(client, base, headers)
+    return report
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     mode = ap.add_mutually_exclusive_group(required=True)
@@ -95,40 +156,17 @@ def main(argv: list[str] | None = None) -> int:
 
     with httpx.Client(timeout=120) as client:
         if args.make_bucket_private:
-            resp = client.put(f"{base}/storage/v1/bucket/{BUCKET}", headers=headers, json={"public": False, "file_size_limit": MAX_FILE_BYTES})
-            print(f"Bucket `{BUCKET}` is now private." if resp.status_code == 200 else f"FAILED: HTTP {resp.status_code}")
-            return 0 if resp.status_code == 200 else 1
-
-        types = ",".join(DELIVERABLE_TYPES)
-        resp = client.get(f"{base}/rest/v1/catalog_items", headers=headers,
-                          params={"select": "id,type,pdf_url", "type": f"in.({types})", "order": "id"})
-        resp.raise_for_status()
-        steps = plan(resp.json())
+            ok = make_bucket_private(client, base, headers)
+            print(f"Bucket `{BUCKET}` is now private." if ok else "FAILED")
+            return 0 if ok else 1
         done, failed = [], []
-        for s in steps:
+        for s in plan(fetch_rows(client, base, headers)):
             print(f"{s['id']}: {s['action']}", end=" ... ", flush=True)
             if args.dry_run or s["action"] == "keep":
                 print("dry run" if args.dry_run else "already private")
                 continue
             try:
-                if s["action"] == "copy":
-                    got = client.get(s["pdf_url"], follow_redirects=True)
-                    got.raise_for_status()
-                    name = file_name_of(s["pdf_url"])
-                    if not looks_like_file(got.content, name):
-                        raise RuntimeError("the old address did not return the file")
-                    if len(got.content) > MAX_FILE_BYTES:
-                        raise RuntimeError("file is over the 50 MB limit")
-                    path = f"{secrets.token_urlsafe(12)}/{name}"
-                    ext = Path(name).suffix.lower()
-                    up = client.post(f"{base}/storage/v1/object/{BUCKET}/{path}", content=got.content, timeout=600,
-                                     headers={**headers, "Content-Type": _CONTENT_TYPES.get(ext, "application/octet-stream")})
-                    if up.status_code not in (200, 201):
-                        raise RuntimeError(f"upload HTTP {up.status_code}")
-                    s["new"] = f"storage://{BUCKET}/{path}"
-                patch = client.patch(f"{base}/rest/v1/catalog_items", headers={**headers, "Prefer": "return=minimal"},
-                                     params={"id": f"eq.{s['id']}"}, json={"pdf_url": s["new"]})
-                patch.raise_for_status()
+                secure_one(client, base, headers, s)
                 done.append(s)
                 print("done")
             except Exception as exc:  # report and carry on: that item keeps its old, working link
