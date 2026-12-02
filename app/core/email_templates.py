@@ -7,6 +7,7 @@ from html import escape
 
 from app.core.config import settings
 from app.modules.catalog.types import is_deliverable
+from app.modules.downloads.links import EMAIL_LINK_DAYS as DOWNLOAD_LINK_DAYS
 
 _GOLD = "#d4a853"
 _BG = "#050510"
@@ -151,6 +152,12 @@ def purchase_email(name: str, items: list[dict], total_label: str) -> tuple[str,
             links += _button(f"Download: {book_label(b)}", b["pdf_url"])
         else:  # misconfigured catalog row: never send a dead button, ask them to write in
             links += f"<p><strong>{escape(book_label(b))}</strong> — your link is being prepared, just reply to this email.</p>"
+    if any(b.get("pdf_url") for b in books):
+        links += (
+            f'<p style="font-size:12px;color:#8a87a6">For your security, {"these links work" if many else "this link works"} '
+            f"for {DOWNLOAD_LINK_DAYS} days. After that, sign in at {escape(SITE_LABEL)} and open My purchases on your "
+            "profile for a fresh one.</p>"
+        )
     ready = (
         "**Your copies are ready —** here are your one-time, non-editable download links. They're yours alone, so save them somewhere safe once you've claimed them:"
         if many

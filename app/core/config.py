@@ -48,6 +48,10 @@ class Settings(BaseSettings):
     # Pause between real sends to stay under the Resend rate limit (not applied in mock mode)
     email_send_interval_seconds: float = 0.6
 
+    # Signs the expiring book/course download links. Optional: when empty, a key derived from
+    # SUPABASE_SERVICE_ROLE_KEY is used. Changing it (or that key) invalidates links already sent.
+    download_link_secret: str = Field(default="", validation_alias="DOWNLOAD_LINK_SECRET")
+
     # Razorpay (server-side orders + signature verification)
     razorpay_key_id: str = Field(default="", validation_alias="RAZORPAY_KEY_ID")
     razorpay_key_secret: str = Field(default="", validation_alias="RAZORPAY_KEY_SECRET")

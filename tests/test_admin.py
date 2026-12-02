@@ -230,11 +230,13 @@ def test_search_term_cannot_inject_into_the_postgrest_filter():
 
 def test_resend_confirmation_sends_the_email_again(ctx, orders_repo):
     order = {"id": "o1", "status": "paid", "email": "a@b.c", "customer_name": "Asha", "total_minor": 2775, "currency": "SGD",
-             "order_items": [{"item_id": "book-1", "type": "book", "title": "The Numbers Say So", "preferred_date": None, "preferred_time": None}]}
+             "order_items": [{"id": "11111111-1111-1111-1111-111111111111", "item_id": "book-1", "type": "book", "title": "The Numbers Say So",
+                              "preferred_date": None, "preferred_time": None}]}
     ctx.repo.orders["o1"] = order
     orders_repo.orders.append({"id": "o1", "confirmation_emailed_at": "earlier"})
     assert ctx.post("/admin/orders/o1/resend-confirmation", headers=H).json() == {"sent": True}
-    assert len(ctx.sent) == 1 and ctx.sent[0]["to"] == "a@b.c" and "https://secret/1.pdf" in ctx.sent[0]["html"]
+    assert len(ctx.sent) == 1 and ctx.sent[0]["to"] == "a@b.c" and "/downloads/11111111-1111-1111-1111-111111111111?" in ctx.sent[0]["html"]
+    assert "secret/1.pdf" not in ctx.sent[0]["html"]  # the file's own address is never emailed
     ctx.repo.orders["o2"] = {**order, "id": "o2", "status": "created"}
     assert ctx.post("/admin/orders/o2/resend-confirmation", headers=H).status_code == 404
 

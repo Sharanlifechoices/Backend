@@ -33,6 +33,7 @@ Payments: `RAZORPAY_KEY_ID`, `RAZORPAY_KEY_SECRET`, `RAZORPAY_WEBHOOK_SECRET`. E
 | Auth | `POST /auth/signup, /resend-otp, /verify-otp, /login, /refresh, /logout, /forgot-password, /reset-password`, `GET/PATCH /me` |
 | Catalog and cart | `GET /catalog`, `POST /cart/recommendations`, `GET/POST/PATCH/DELETE /cart…`, `POST /cart/merge` |
 | Orders | `POST /checkout`, `/checkout/session`, `/checkout/verify`, `/webhooks/razorpay`, `GET /orders`, `GET /availability?date=` |
+| Downloads | `GET /downloads/{order_item_id}?exp=&sig=` (signed, expiring; redirects a paid buyer to a 5-minute storage link) |
 | Public | `GET /gallery`, `GET/POST /unsubscribe?token=`, `PUT /me/subscription` |
 | Admin (`X-Admin-Secret`) | `/admin/orders`, `/users` (+ password, delete), `/bookings`, `/availability`, `/gallery`, `/newsletters`, `/newsletter/audience` |
 | Jobs (`X-Jobs-Secret`) | `POST /jobs/daily` (birthdays, 7-day follow-up, stale-signup cleanup, resumes interrupted newsletters) |
@@ -46,6 +47,13 @@ webhook is a safety net. Both go through one idempotent routine, so replays neve
 2. cron-job.org → daily `POST https://<render-url>/jobs/daily` with header `X-Jobs-Secret: <JOBS_SECRET>`.
 3. Resend: verify the sending domain (DNS records at the Zoho-managed domain), then set `EMAIL_MODE=resend`.
 4. Vercel: `VITE_API_URL=https://<render-url>`.
+
+## Paid downloads
+Book and course files live in the `products` Supabase bucket, which should be **private**. `catalog_items.pdf_url` holds
+`storage://products/<path>` and is never sent to a browser: emails get a 7-day `/downloads/...` link, the website
+(checkout success, profile) a 24-hour one, both minted for that buyer's order line. Moving files there and switching
+the bucket to private is `python -m app.tools.secure_downloads` (`--dry-run`, `--apply`, `--make-bucket-private`).
+`PUBLIC_API_URL` must be the live API address, since download links point at it.
 
 ## Importing the old Firestore data (one-off)
 `python -m app.tools.firestore_migration` is a dry run (read-only on Firestore, saves a JSON backup under `backups/`);

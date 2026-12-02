@@ -26,6 +26,7 @@ from app.modules.cart.router import warm_catalog
 from app.modules.cart.rules import check_line
 from app.modules.catalog.repo import CatalogRepo
 from app.modules.catalog.types import is_deliverable
+from app.modules.downloads.links import PAGE_LINK_SECONDS, download_link
 from app.modules.orders import razorpay as rzp
 from app.modules.orders.razorpay import RazorpayClient, RazorpayError, get_razorpay
 from app.modules.orders.repo import OrdersRepo, get_orders_repo
@@ -141,7 +142,9 @@ def _order_view(order: dict, items: list[dict], catalog: CatalogRepo | None = No
     for i in items:
         view = {k: i.get(k) for k in ("item_id", "type", "title", "subtitle", "price_minor", "currency", "preferred_date", "preferred_time")}
         if catalog and is_deliverable(i["type"]) and order["status"] == "paid":
-            view["pdf_url"] = (catalog.get(i["item_id"]) or {}).get("pdf_url") or None  # owner-only download link
+            # owner-only, expiring link to the download endpoint; the file's own address is never sent to the browser
+            has_file = bool((catalog.get(i["item_id"]) or {}).get("pdf_url"))
+            view["pdf_url"] = download_link(i["id"], PAGE_LINK_SECONDS) if has_file and i.get("id") else None
         out_items.append(view)
     view = {
         "id": order["id"], "status": order["status"], "total_minor": order["total_minor"], "currency": order["currency"],
