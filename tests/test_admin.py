@@ -192,6 +192,7 @@ ADMIN_ROUTES = [
     ("GET", "/admin/gallery"), ("POST", "/admin/gallery"), ("DELETE", "/admin/gallery/x"),
     ("GET", "/admin/newsletter/audience"), ("GET", "/admin/newsletters"), ("POST", "/admin/newsletters"), ("GET", "/admin/newsletters/x"),
     ("PUT", "/admin/newsletters/x"), ("DELETE", "/admin/newsletters/x"), ("POST", "/admin/newsletters/x/test"), ("POST", "/admin/newsletters/x/send"),
+    ("GET", "/admin/downloads/status"), ("POST", "/admin/downloads/secure"),
 ]
 
 
@@ -366,3 +367,22 @@ def test_only_drafts_can_be_edited_or_deleted_and_test_send_works(ctx):
     assert ctx.delete(f"/admin/newsletters/{nid}", headers=H).status_code == 409
     assert ctx.post("/admin/newsletters/nope/test", headers=H, json={"to": "me@x.com"}).status_code == 404
     assert ctx.post("/admin/newsletters", headers=H, json={"subject": "", "body_html": "x"}).status_code == 422
+
+
+# ---- paid downloads -------------------------------------------------------------------
+def test_download_status_lists_files_still_at_a_public_address(ctx):
+    body = ctx.get("/admin/downloads/status", headers=H).json()
+    assert body == {"total": 3, "exposed": ["book-1", "book-2", "course-x"]}
+
+
+def test_secure_button_runs_the_move_and_refreshes_the_catalog(ctx, monkeypatch):
+    from app.tools import secure_downloads
+    report = {"moved": ["book-1"], "already_private": [], "failed": [], "bucket_private": True}
+    monkeypatch.setattr(secure_downloads, "secure_all", lambda: report)
+    assert ctx.post("/admin/downloads/secure", headers=H).json() == report
+
+    def broken():
+        raise RuntimeError("no network")
+    monkeypatch.setattr(secure_downloads, "secure_all", broken)
+    r = ctx.post("/admin/downloads/secure", headers=H)
+    assert r.status_code == 502 and "Nothing was changed" in r.json()["detail"]

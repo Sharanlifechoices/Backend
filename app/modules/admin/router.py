@@ -21,10 +21,12 @@ from app.modules.admin.repo import AdminRepo, get_admin_repo
 from app.modules.auth.backend import AuthBackend, get_backend
 from app.modules.cart.router import warm_catalog
 from app.modules.catalog.repo import CatalogRepo, get_catalog_repo
+from app.modules.catalog.types import is_deliverable
 from app.modules.jobs.repo import EmailLogRepo, get_email_log
 from app.modules.orders.repo import OrdersRepo, get_orders_repo
 from app.modules.orders.service import send_purchase_confirmation
 from app.modules.unsubscribe.repo import SuppressionRepo, get_suppression_repo
+from app.tools import secure_downloads
 
 _log = logging.getLogger("admin")
 router = APIRouter(prefix="/admin", tags=["admin"], dependencies=[Depends(require_admin), Depends(rate_limit("admin", 300, 60))])
@@ -71,6 +73,30 @@ async def resend_confirmation(
         raise HTTPException(status.HTTP_502_BAD_GATEWAY, detail="Could not send the email. See logs.")
     log_event(_log, "confirmation resent", {"order_id": order_id})
     return {"sent": True}
+
+
+# ---- paid downloads -------------------------------------------------------------------
+@router.get("/downloads/status")
+async def downloads_status(catalog: CatalogRepo = Depends(get_catalog_repo)):
+    """How many paid files are still reachable at a public address (0 = all protected)."""
+    rows = await run_in_threadpool(catalog.all_active)
+    steps = secure_downloads.plan([r for r in rows if is_deliverable(r.get("type", ""))])
+    exposed = [s["id"] for s in steps if s["action"] != "keep"]
+    return {"total": len(steps), "exposed": exposed}
+
+
+@router.post("/downloads/secure", dependencies=[Depends(rate_limit("admin-secure-downloads", 5, 600))])
+async def downloads_secure(catalog: CatalogRepo = Depends(get_catalog_repo)):
+    """One click: copy the old Cloudinary PDFs into private storage, relink every paid file, then lock the bucket."""
+    try:
+        report = await run_in_threadpool(secure_downloads.secure_all)
+    except Exception as exc:
+        log_event(_log, "secure downloads failed", {"error": type(exc).__name__}, level=logging.ERROR)
+        raise HTTPException(status.HTTP_502_BAD_GATEWAY, detail="Could not reach storage. Nothing was changed; try again shortly.")
+    catalog.invalidate()
+    log_event(_log, "downloads secured", {"moved": len(report["moved"]), "failed": len(report["failed"]), "bucket_private": report["bucket_private"]},
+              level=logging.ERROR if report["failed"] else logging.INFO)
+    return report
 
 
 # ---- users ----------------------------------------------------------------------------
