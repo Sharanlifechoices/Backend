@@ -44,7 +44,7 @@ def _not_found(what: str) -> HTTPException:
 # ---- who am I / the admin team ---------------------------------------------------------
 @router.get("/me")
 async def whoami(who: AdminIdentity = Depends(require_admin), team: Team = Depends(get_team)):
-    return {"email": who.email, "role": who.role, "via": who.via,
+    return {"user_id": who.user_id, "email": who.email, "role": who.role, "via": who.via,
             "shared_password_active": await run_in_threadpool(shared_secret_active, team)}
 
 
