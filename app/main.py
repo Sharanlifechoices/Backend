@@ -18,6 +18,7 @@ from app.modules.admin import router as admin_router
 from app.modules.admin import login as admin_login
 from app.modules.catalog import router as catalog_router
 from app.modules.downloads import router as downloads_router
+from app.modules.enquiries import router as enquiries_router
 from app.modules.gallery import router as gallery_router
 from app.modules.jobs import router as jobs_router
 from app.modules.orders import router as orders_router
@@ -61,7 +62,9 @@ def create_app() -> FastAPI:
     app.include_router(jobs_router.router)
     app.include_router(unsubscribe_router.router)
     app.include_router(gallery_router.router)
+    app.include_router(enquiries_router.public_router)
     app.include_router(admin_router.router)
+    app.include_router(enquiries_router.admin_router)
     app.include_router(admin_login.router)
 
     @app.get("/health")

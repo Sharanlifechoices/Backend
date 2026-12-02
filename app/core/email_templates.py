@@ -320,3 +320,61 @@ def newsletter_email(subject: str, body_html: str, unsubscribe_url: str) -> tupl
         f'<a style="color:{_GOLD}" href="{escape(unsubscribe_url, quote=True)}">Unsubscribe</a>'
     )
     return subject, _layout(subject, body_html, footer)
+
+
+# ---- retreat enquiries ------------------------------------------------------------------
+# Wording rule: never state prices, dates, availability or policies here. Those come only from
+# Sharan or the team in a personal reply.
+ROOM_LABELS = {"twin": "Twin share", "private": "Private room", "unsure": "Not sure yet"}
+SOURCE_LABELS = {"website": "Website form", "whatsapp": "WhatsApp", "email": "Email", "phone": "Phone",
+                 "mira": "Mira (voice)", "make": "Make.com", "other": "Other"}
+
+
+def _enquiry_rows(e: dict) -> str:
+    rows = [
+        ("Name", e.get("name")), ("Email", e.get("email")), ("Phone / WhatsApp", e.get("phone")),
+        ("Country", e.get("country")), ("Preferred dates", e.get("preferred_dates")),
+        ("Guests", str(e["guests"]) if e.get("guests") else ""), ("Room", ROOM_LABELS.get(e.get("room") or "", "")),
+        ("Message", e.get("message")),
+    ]
+    cells = "".join(
+        f'<tr><td style="padding:4px 12px 4px 0;color:#8a87a6;vertical-align:top;white-space:nowrap">{escape(k)}: </td>'
+        f'<td style="padding:4px 0">{escape(v).replace(chr(10), "<br>")}</td></tr>'
+        for k, v in rows if v
+    )
+    return f'<table cellpadding="0" cellspacing="0" style="font-size:14px;margin:12px 0">{cells}</table>'
+
+
+def retreat_ack_email(e: dict) -> tuple[str, str]:
+    """Thank-you sent to the guest straight after a website enquiry."""
+    body = (
+        _letter(
+            f"Namaste {first_name(e.get('name', ''))},",
+            "Thank you for your interest in the Reset Your Life retreat in Rishikesh. We have received your enquiry, "
+            "and Sharan Babaji or a member of our team will reply to you personally.",
+            "Here is a copy of what you sent us:",
+        )
+        + _enquiry_rows(e)
+        + _letter(
+            "If you would like to add anything, simply reply to this email.",
+            "You are receiving this one email because you sent us an enquiry. "
+            "We will only use your details to reply about the retreat"
+            + (", and to send you occasional news, as you asked." if e.get("marketing_consent") else "."),
+        )
+        + _signature()
+    )
+    return "We have received your retreat enquiry", _layout("", body, support=False)
+
+
+def retreat_notify_email(e: dict, admin_url: str) -> tuple[str, str]:
+    """Tells the team about a new enquiry. Reply goes straight to the guest (reply_to)."""
+    source = SOURCE_LABELS.get(e.get("source") or "", e.get("source") or "")
+    news = "Yes" if e.get("marketing_consent") else "No"
+    body = (
+        f"<p>A new retreat enquiry has arrived ({escape(source)}).</p>"
+        + _enquiry_rows(e)
+        + f'<p style="font-size:13px;color:#8a87a6">Agreed to be contacted about this enquiry: Yes. Wants news emails: {news}.</p>'
+        + "<p>Reply to this email to answer the guest directly, then mark it as Replied in the admin panel.</p>"
+        + _button("Open Enquiries in the admin panel", admin_url)
+    )
+    return f"New retreat enquiry: {e.get('name', '')}", _layout("New retreat enquiry", body, support=False)

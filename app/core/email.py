@@ -42,9 +42,10 @@ class EmailResult:
 
 
 async def send_email(
-    *, to: str, subject: str, html: str, kind: str, headers: dict[str, str] | None = None
+    *, to: str, subject: str, html: str, kind: str, headers: dict[str, str] | None = None, reply_to: str | None = None
 ) -> EmailResult:
-    """Send one email. `kind` (otp, purchase, newsletter...) is for logging/analytics."""
+    """Send one email. `kind` (otp, purchase, newsletter...) is for logging/analytics.
+    `reply_to` overrides EMAIL_REPLY_TO (the team notification replies straight to the guest)."""
     if settings.email_mode == "mock":
         # Full content is logged on purpose so OTPs can be read from the log while mocked.
         # Use raw logging (not log_event/redact) so the OTP stays visible in mock mode only.
@@ -53,7 +54,7 @@ async def send_email(
             kind,
             to,
             subject,
-            extra={"data": {"kind": kind, "to": to, "subject": subject, "html": html, "headers": headers}},
+            extra={"data": {"kind": kind, "to": to, "subject": subject, "html": html, "headers": headers, "reply_to": reply_to}},
         )
         return EmailResult(provider_id=f"mock-{kind}", mode="mock")
 
@@ -62,8 +63,8 @@ async def send_email(
 
     # A text/plain alternative next to the HTML is one of the cheapest signals that mail is human, not bulk.
     payload: dict = {"from": settings.resend_from, "to": [to], "subject": subject, "html": html, "text": html_to_text(html)}
-    if settings.email_reply_to:
-        payload["reply_to"] = settings.email_reply_to
+    if reply_to or settings.email_reply_to:
+        payload["reply_to"] = reply_to or settings.email_reply_to
     if headers:
         payload["headers"] = headers
 

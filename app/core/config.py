@@ -34,6 +34,9 @@ class Settings(BaseSettings):
     # Replies land in the Zoho-hosted mailbox
     email_reply_to: str = Field(default="", validation_alias="EMAIL_REPLY_TO")
 
+    # Who gets the "new retreat enquiry" email (comma-separated)
+    retreat_notify_emails: str = Field(default="support@my-lifechoices.com", validation_alias="RETREAT_NOTIFY_EMAILS")
+
     # OTP
     otp_secret: str = Field(default="change-me-in-prod", validation_alias="OTP_SECRET")
     otp_ttl_seconds: int = 600
@@ -77,6 +80,10 @@ class Settings(BaseSettings):
     def cors_origins(self) -> list[str]:
         extras = [o.strip() for o in self.extra_cors_origin.split(",") if o.strip()]
         return [self.frontend_url, *extras]
+
+    @property
+    def retreat_notify_list(self) -> list[str]:
+        return [e.strip() for e in self.retreat_notify_emails.split(",") if e.strip()]
 
     @property
     def resend_from(self) -> str:
