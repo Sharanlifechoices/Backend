@@ -1,4 +1,5 @@
-"""Admin API. Every route needs the X-Admin-Secret header (see app/core/admin_auth.py)."""
+"""Admin API. Every route needs a personal admin token (X-Admin-Token) or, during the switch-over,
+the old shared X-Admin-Secret (see app/core/admin_auth.py)."""
 
 from __future__ import annotations
 
@@ -10,7 +11,7 @@ from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, s
 from fastapi.concurrency import run_in_threadpool
 from pydantic import BaseModel, EmailStr, Field, field_validator
 
-from app.core.admin_auth import require_admin
+from app.core.admin_auth import OWNER_ONLY, AdminIdentity, require_admin, require_owner, shared_secret_active
 from app.core.email import EmailError
 from app.core.logging_setup import log_event
 from app.core.passwords import validate_password
@@ -18,6 +19,7 @@ from app.core.rate_limit import rate_limit
 from app.core.scheduling import SLOTS
 from app.modules.admin import newsletter as nl
 from app.modules.admin.repo import AdminRepo, get_admin_repo
+from app.modules.admin.team import Team, get_team
 from app.modules.auth.backend import AuthBackend, get_backend
 from app.modules.cart.router import warm_catalog
 from app.modules.catalog.repo import CatalogRepo, get_catalog_repo
@@ -32,10 +34,67 @@ _log = logging.getLogger("admin")
 router = APIRouter(prefix="/admin", tags=["admin"], dependencies=[Depends(require_admin), Depends(rate_limit("admin", 300, 60))])
 
 Page = Query(50, ge=1, le=200)
+NO_ACCOUNT = "There is no website account with that email. Ask the person to sign up on the website first, then add them."
 
 
 def _not_found(what: str) -> HTTPException:
     return HTTPException(status.HTTP_404_NOT_FOUND, detail=f"{what} not found")
+
+
+# ---- who am I / the admin team ---------------------------------------------------------
+@router.get("/me")
+async def whoami(who: AdminIdentity = Depends(require_admin), team: Team = Depends(get_team)):
+    return {"email": who.email, "role": who.role, "via": who.via,
+            "shared_password_active": await run_in_threadpool(shared_secret_active, team)}
+
+
+class TeamAdd(BaseModel):
+    email: EmailStr
+    role: Literal["owner", "admin"] = "admin"
+
+
+@router.get("/team")
+async def list_team(who: AdminIdentity = Depends(require_admin), team: Team = Depends(get_team)):
+    """Everyone with admin access. Visible to any admin; only owners can change it."""
+    members = await run_in_threadpool(team.members)
+    return {"members": [m.public() for m in members], "shared_password_active": await run_in_threadpool(shared_secret_active, team),
+            "can_manage": who.is_owner, "needs_first_owner": not any(m.role == "owner" for m in members)}
+
+
+@router.post("/team", status_code=201)
+async def add_team_member(body: TeamAdd, who: AdminIdentity = Depends(require_admin), team: Team = Depends(get_team)):
+    """Owners add admins. With the old shared password, only the very first owner can be added (the switch-over step)."""
+    if not who.is_owner:
+        if who.via != "shared" or body.role != "owner" or await run_in_threadpool(team.has_owner):
+            raise HTTPException(status.HTTP_403_FORBIDDEN, detail=OWNER_ONLY)
+    user_id = await run_in_threadpool(team.store.user_id_for_email, body.email)
+    if not user_id:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, detail=NO_ACCOUNT)
+    member = await run_in_threadpool(team.add, user_id, body.email, body.role, who.email or "shared-secret")
+    log_event(_log, "admin team: added", {"member": member.email, "role": member.role, "by": who.email or "shared-secret"})
+    return member.public()
+
+
+@router.delete("/team/{user_id}", status_code=204)
+async def remove_team_member(user_id: str, who: AdminIdentity = Depends(require_owner), team: Team = Depends(get_team)):
+    if user_id == who.user_id:
+        raise HTTPException(status.HTTP_409_CONFLICT, detail="Ask another owner to remove you.")
+    members = await run_in_threadpool(team.members)
+    target = next((m for m in members if m.user_id == user_id), None)
+    if not target:
+        raise _not_found("Admin")
+    if target.role == "owner" and sum(m.role == "owner" for m in members) <= 1:
+        raise HTTPException(status.HTTP_409_CONFLICT, detail="The last owner cannot be removed.")
+    await run_in_threadpool(team.remove, user_id)
+    log_event(_log, "admin team: removed", {"member": target.email, "by": who.email})
+
+
+async def _guard_team_account(user_id: str, who: AdminIdentity, team: Team) -> None:
+    """Only an owner may change or delete an account that has admin access (and nobody deletes themselves here)."""
+    if user_id == who.user_id:
+        raise HTTPException(status.HTTP_409_CONFLICT, detail="Use the website's own pages to change your own account.")
+    if not who.is_owner and await run_in_threadpool(team.member, user_id):
+        raise HTTPException(status.HTTP_403_FORBIDDEN, detail=OWNER_ONLY)
 
 
 # ---- purchases ------------------------------------------------------------------------
@@ -123,8 +182,10 @@ async def get_user(user_id: str, repo: AdminRepo = Depends(get_admin_repo)):
 @router.put("/users/{user_id}/password")
 async def set_user_password(
     user_id: str, body: PasswordChange, repo: AdminRepo = Depends(get_admin_repo), backend: AuthBackend = Depends(get_backend),
+    who: AdminIdentity = Depends(require_admin), team: Team = Depends(get_team),
 ):
     """Replace a user's password (same policy as signup). Tell the user out-of-band; existing sessions expire on their own."""
+    await _guard_team_account(user_id, who, team)
     if not await run_in_threadpool(repo.get_profile, user_id):
         raise _not_found("User")
     await run_in_threadpool(backend.set_password, user_id, body.password)
@@ -133,7 +194,8 @@ async def set_user_password(
 
 
 @router.delete("/users/{user_id}", status_code=204)
-async def delete_user(user_id: str, repo: AdminRepo = Depends(get_admin_repo)):
+async def delete_user(user_id: str, repo: AdminRepo = Depends(get_admin_repo), who: AdminIdentity = Depends(require_admin), team: Team = Depends(get_team)):
+    await _guard_team_account(user_id, who, team)
     if not await run_in_threadpool(repo.get_profile, user_id):
         raise _not_found("User")
     await run_in_threadpool(repo.delete_user, user_id)

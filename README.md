@@ -35,7 +35,8 @@ Payments: `RAZORPAY_KEY_ID`, `RAZORPAY_KEY_SECRET`, `RAZORPAY_WEBHOOK_SECRET`. E
 | Orders | `POST /checkout`, `/checkout/session`, `/checkout/verify`, `/webhooks/razorpay`, `GET /orders`, `GET /availability?date=` |
 | Downloads | `GET /downloads/{order_item_id}?exp=&sig=` (signed, expiring; redirects a paid buyer to a 5-minute storage link) |
 | Public | `GET /gallery`, `GET/POST /unsubscribe?token=`, `PUT /me/subscription` |
-| Admin (`X-Admin-Secret`) | `/admin/orders`, `/users` (+ password, delete), `/bookings`, `/availability`, `/gallery`, `/newsletters`, `/newsletter/audience` |
+| Admin sign-in | `GET /admin-login/status`, `POST /admin-login/start` (email + password, emails a code), `POST /admin-login/verify` (code -> admin token) |
+| Admin (`X-Admin-Token`) | `/admin/me`, `/admin/team` (owners add/remove admins),  `/admin/orders`, `/users` (+ password, delete), `/bookings`, `/availability`, `/gallery`, `/newsletters`, `/newsletter/audience` |
 | Jobs (`X-Jobs-Secret`) | `POST /jobs/daily` (birthdays, 7-day follow-up, stale-signup cleanup, resumes interrupted newsletters) |
 
 Payments: the server computes the price and creates the Razorpay order; `/checkout/verify` checks the signature and the
@@ -54,6 +55,16 @@ Book and course files live in the `products` Supabase bucket, which should be **
 (checkout success, profile) a 24-hour one, both minted for that buyer's order line. Moving files there and switching
 the bucket to private is `python -m app.tools.secure_downloads` (`--dry-run`, `--apply`, `--make-bucket-private`).
 `PUBLIC_API_URL` must be the live API address, since download links point at it.
+
+## Admin access
+Admins are ordinary website accounts with a role (`owner` or `admin`) kept in the account's Supabase `app_metadata`
+(server-writable only; no table needed). Signing in at `/secretadmin` takes the website password plus a 6-digit code
+emailed to the account, and gives a signed token for `ADMIN_SESSION_HOURS`. Every call re-checks the role, so removing
+someone in the Team tab locks them out within 30 seconds. Owners manage the team; admins cannot change an owner's account.
+
+Switch-over: the old shared `ADMIN_SECRET` keeps working until an owner has signed in personally once. With it you can
+add the first owner (Team tab). After that it is refused. **Lost access?** Set `ADMIN_SHARED_SECRET_FALLBACK=true` on Render,
+sign in with `ADMIN_SECRET`, fix the team, then set it back to `false`.
 
 ## Importing the old Firestore data (one-off)
 `python -m app.tools.firestore_migration` is a dry run (read-only on Firestore, saves a JSON backup under `backups/`);

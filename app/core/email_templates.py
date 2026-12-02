@@ -60,6 +60,17 @@ def otp_email(name: str, code: str, purpose: str) -> tuple[str, str]:
     return subject, _layout("Your one-time code", body)
 
 
+def admin_code_email(name: str, code: str, ip: str) -> tuple[str, str]:
+    body = (
+        f"<p>Hi {escape(name or 'there')},</p><p>Use this code to finish signing in to the My LifeChoices admin panel:</p>"
+        f'<p style="text-align:center;font-size:34px;letter-spacing:8px;font-weight:bold;color:{_GOLD}">{escape(code)}</p>'
+        f"<p>It expires in 10 minutes. The request came from internet address {escape(ip)}.</p>"
+        "<p><strong>If this was not you</strong>, someone knows your website password. Do not share this code; "
+        "change your password on the website straight away.</p>"
+    )
+    return f"Your admin sign-in code: {code}", _layout("Admin sign-in code", body)
+
+
 def welcome_email(name: str) -> tuple[str, str]:
     body = (
         f"<p>Welcome, {escape(name)}!</p><p>Your account is ready. Explore books, sessions and "
