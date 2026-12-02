@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 from typing import Optional
+from uuid import UUID
 
 from app.core.supabase_client import get_service_client
 from app.modules.catalog.types import is_deliverable
@@ -36,6 +37,21 @@ class OrdersRepo:
     def by_razorpay_id(self, razorpay_order_id: str) -> Optional[dict]:
         rows = self._db.table("orders").select("*").eq("razorpay_order_id", razorpay_order_id).limit(1).execute().data
         return rows[0] if rows else None
+
+    def item_for_download(self, order_item_id: str) -> Optional[dict]:
+        """One purchased line plus its order's status, or None. Ids that are not UUIDs never reach the database."""
+        try:
+            UUID(order_item_id)
+        except ValueError:
+            return None
+        rows = (
+            self._db.table("order_items").select("id, item_id, type, orders(status)").eq("id", order_item_id)
+            .limit(1).execute().data
+        )
+        if not rows:
+            return None
+        row = rows[0]
+        return {"id": row["id"], "item_id": row["item_id"], "type": row["type"], "order_status": (row.get("orders") or {}).get("status")}
 
     def for_user(self, user_id: str, limit: int = 100) -> list[dict]:
         return (

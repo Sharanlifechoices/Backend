@@ -41,6 +41,12 @@ class FakeOrdersRepo:
     def items(self, order_id):
         return [i for i in self.order_items if i["order_id"] == order_id]
 
+    def item_for_download(self, order_item_id):
+        line = next((i for i in self.order_items if i["id"] == order_item_id), None)
+        if line is None:
+            return None
+        return {"id": line["id"], "item_id": line["item_id"], "type": line["type"], "order_status": self._order(id=line["order_id"])["status"]}
+
     def by_razorpay_id(self, rzp_id):
         o = self._order(razorpay_order_id=rzp_id)
         return dict(o) if o else None

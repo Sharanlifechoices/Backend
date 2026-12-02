@@ -17,6 +17,7 @@ from app.core.email_templates import purchase_email
 from app.core.logging_setup import log_event
 from app.modules.catalog.repo import CatalogRepo
 from app.modules.catalog.types import is_deliverable
+from app.modules.downloads.links import EMAIL_LINK_DAYS, download_link
 from app.modules.orders.repo import OrdersRepo
 
 _log = logging.getLogger(__name__)
@@ -33,6 +34,13 @@ def _detail(item: dict) -> str:
     return f"{day}, {item['preferred_time']} SGT (to be confirmed)"
 
 
+def _emailed_link(line: dict, current: dict) -> str:
+    """A private, expiring link for this purchased line (never the file's own address); empty if there is no file."""
+    if not is_deliverable(line["type"]) or not current.get("pdf_url") or not line.get("id"):
+        return ""
+    return download_link(line["id"], EMAIL_LINK_DAYS * 86400)
+
+
 async def send_purchase_confirmation(repo: OrdersRepo, catalog: CatalogRepo, order: dict, items: list[dict]) -> bool:
     """Send the confirmation at most once per order. The claim is released on failure so a retry can resend."""
     claimed = False
@@ -45,7 +53,7 @@ async def send_purchase_confirmation(repo: OrdersRepo, catalog: CatalogRepo, ord
         for i in items:
             current = catalog.get(i["item_id"]) or {}
             lines.append({"item_id": i["item_id"], "type": i["type"], "title": i["title"], "subtitle": i.get("subtitle") or "",
-                          "pdf_url": current.get("pdf_url") if is_deliverable(i["type"]) else "", "detail": _detail(i)})
+                          "pdf_url": _emailed_link(i, current), "detail": _detail(i)})
         subject, html = purchase_email(order.get("customer_name") or "there", lines, money(order["total_minor"], order["currency"]))
         await send_email(to=order["email"], subject=subject, html=html, kind="purchase")
         return True

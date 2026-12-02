@@ -175,8 +175,12 @@ def test_verify_marks_paid_books_booking_clears_cart_and_emails_once(ctx):
     assert r.status_code == 200 and r.json()["status"] == "paid"
     assert len(ctx.repo.bookings) == 1 and next(iter(ctx.repo.bookings.values()))["status"] == "pending"
     assert {i["item_id"] for i in ctx.repo.removed_cart_lines} == {"book-1", "svc-n"}
-    assert len(ctx.sent) == 1 and ctx.sent[0]["to"] == "a@b.c" and "https://secret/1.pdf" in ctx.sent[0]["html"]
-    assert [i["pdf_url"] for i in r.json()["items"] if i["type"] == "book"] == ["https://secret/1.pdf"]
+    assert len(ctx.sent) == 1 and ctx.sent[0]["to"] == "a@b.c"
+    book_line = next(i for i in ctx.repo.order_items if i["item_id"] == "book-1")
+    assert f"/downloads/{book_line['id']}?exp=" in ctx.sent[0]["html"] and "secret/1.pdf" not in ctx.sent[0]["html"]
+    assert "works for 7 days" in ctx.sent[0]["html"]
+    links = [i["pdf_url"] for i in r.json()["items"] if i["type"] == "book"]
+    assert len(links) == 1 and f"/downloads/{book_line['id']}?exp=" in links[0] and "secret" not in r.text
     assert r.json()["paid_at"] and r.json()["confirmation_email"]["sent_to"] == "a@b.c"
     assert r.json()["confirmation_email"]["search_for"] == "Welcome to the World of NumberSaysSo"
 
@@ -300,7 +304,130 @@ def test_course_purchase_delivers_the_zip_and_is_owned(ctx):
     assert body["amount"] == 2775
     r = verify(ctx, body)
     assert r.status_code == 200 and r.json()["status"] == "paid"
-    assert [i["pdf_url"] for i in r.json()["items"] if i["type"] == "course"] == ["https://secret/course-x.zip"]
+    links = [i["pdf_url"] for i in r.json()["items"] if i["type"] == "course"]
+    assert len(links) == 1 and "/downloads/" in links[0] and "secret" not in r.text
     assert r.json()["confirmation_email"]["search_for"] == "Welcome to the World of NumberSaysSo"
-    assert len(ctx.sent) == 1 and "https://secret/course-x.zip" in ctx.sent[0]["html"] and "course materials" in ctx.sent[0]["html"]
+    assert len(ctx.sent) == 1 and "/downloads/" in ctx.sent[0]["html"] and "course materials" in ctx.sent[0]["html"]
+    assert "secret/course-x.zip" not in ctx.sent[0]["html"]
     assert ctx.repo.owned_item_ids("user-1") == ["course-x"]
+
+
+# ---- private, expiring downloads -------------------------------------------------------
+from urllib.parse import parse_qs, urlsplit  # noqa: E402
+
+from app.modules.downloads import links as dl_links  # noqa: E402
+from app.modules.downloads import router as dl_router  # noqa: E402
+from app.modules.downloads import storage as dl_storage  # noqa: E402
+
+
+@pytest.fixture
+def signed(monkeypatch):
+    calls = []
+
+    async def fake_sign(file_ref):
+        calls.append(file_ref)
+        return f"https://storage.example/signed?f={file_ref}"
+
+    monkeypatch.setattr(dl_router, "signed_file_url", fake_sign)
+    return calls
+
+
+def _path(link):
+    parts = urlsplit(link)
+    return f"{parts.path}?{parts.query}"
+
+
+def _bought_book_link(ctx):
+    r = verify(ctx, start(ctx))
+    return next(i["pdf_url"] for i in r.json()["items"] if i["type"] == "book")
+
+
+def test_paid_buyer_link_redirects_to_a_short_lived_file_url(ctx, signed):
+    link = _bought_book_link(ctx)
+    r = ctx.get(_path(link), follow_redirects=False)
+    assert r.status_code == 302 and r.headers["location"] == "https://storage.example/signed?f=https://secret/1.pdf"
+    assert r.headers["cache-control"] == "no-store" and signed == ["https://secret/1.pdf"]
+
+
+def test_emailed_link_works_too(ctx, signed):
+    verify(ctx, start(ctx))
+    html = ctx.sent[0]["html"]
+    start_at = html.index(f"{settings.public_api_url}/downloads/")
+    link = html[start_at:html.index('"', start_at)].replace("&amp;", "&")
+    assert ctx.get(_path(link), follow_redirects=False).status_code == 302
+
+
+def test_expired_altered_or_borrowed_links_are_refused(ctx, signed):
+    link = _bought_book_link(ctx)
+    parts = urlsplit(link)
+    q = {k: v[0] for k, v in parse_qs(parts.query).items()}
+    item_id = parts.path.rsplit("/", 1)[1]
+    # a longer life, a forged signature, no signature, or the signature moved to another line
+    assert ctx.get(f"/downloads/{item_id}?exp={int(q['exp']) + 999999}&sig={q['sig']}", follow_redirects=False).status_code == 403
+    assert ctx.get(f"/downloads/{item_id}?exp={q['exp']}&sig={'0' * 64}", follow_redirects=False).status_code == 403
+    assert ctx.get(f"/downloads/{item_id}", follow_redirects=False).status_code == 403
+    other = next(i["id"] for i in ctx.repo.order_items if i["id"] != item_id)
+    assert ctx.get(f"/downloads/{other}?exp={q['exp']}&sig={q['sig']}", follow_redirects=False).status_code == 403
+    old = dl_links.download_link(item_id, 60, now=0)  # expired long ago
+    r = ctx.get(_path(old), follow_redirects=False)
+    assert r.status_code == 410 and "expired" in r.text and "My purchases" in r.text
+    assert signed == []
+
+
+def test_unpaid_orders_and_non_downloads_get_nothing(ctx, signed):
+    start(ctx)  # created, never paid
+    book = next(i for i in ctx.repo.order_items if i["item_id"] == "book-1")
+    svc = next(i for i in ctx.repo.order_items if i["item_id"] == "svc-n")
+    assert ctx.get(_path(dl_links.download_link(book["id"], 600)), follow_redirects=False).status_code == 403
+    ctx.repo.orders[0]["status"] = "paid"
+    assert ctx.get(_path(dl_links.download_link(svc["id"], 600)), follow_redirects=False).status_code == 403
+    assert ctx.get(_path(dl_links.download_link("missing", 600)), follow_redirects=False).status_code == 403
+    assert signed == []
+
+
+def test_storage_failure_shows_a_friendly_page(ctx, monkeypatch):
+    link = _bought_book_link(ctx)
+
+    async def boom(file_ref):
+        raise dl_storage.StorageError("down")
+
+    monkeypatch.setattr(dl_router, "signed_file_url", boom)
+    r = ctx.get(_path(link), follow_redirects=False)
+    assert r.status_code == 503 and "secret" not in r.text
+
+
+def test_profile_purchases_show_expiring_links_not_file_addresses(ctx):
+    verify(ctx, start(ctx))
+    body = ctx.get("/orders").text
+    assert "/downloads/" in body and "secret/1.pdf" not in body
+
+
+def test_storage_refs_are_recognised(monkeypatch):
+    monkeypatch.setattr(settings, "supabase_url", "https://proj.supabase.co")
+    assert dl_storage.storage_ref("storage://paid/abc/Book 1.pdf") == ("paid", "abc/Book 1.pdf")
+    assert dl_storage.storage_ref("https://proj.supabase.co/storage/v1/object/public/products/x/y.zip") == ("products", "x/y.zip")
+    assert dl_storage.storage_ref("https://res.cloudinary.com/a/raw/upload/b.pdf") is None
+    assert dl_storage.storage_ref("storage://nobucketpath") is None
+
+
+def test_signing_asks_supabase_for_a_short_lived_url(monkeypatch):
+    import asyncio
+
+    import httpx
+
+    monkeypatch.setattr(settings, "supabase_url", "https://proj.supabase.co")
+    monkeypatch.setattr(settings, "supabase_service_role_key", "srk")
+    seen = {}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen["url"], seen["body"], seen["auth"] = str(request.url), json.loads(request.content), request.headers["authorization"]
+        return httpx.Response(200, json={"signedURL": "/object/sign/products/abc/B%201.pdf?token=t"})
+
+    real = httpx.AsyncClient
+    monkeypatch.setattr(dl_storage.httpx, "AsyncClient", lambda **kw: real(transport=httpx.MockTransport(handler), **kw))
+    url = asyncio.run(dl_storage.signed_file_url("storage://products/abc/B 1.pdf"))
+    assert seen["url"] == "https://proj.supabase.co/storage/v1/object/sign/products/abc/B%201.pdf"
+    assert seen["body"] == {"expiresIn": dl_storage.SIGNED_URL_SECONDS} and seen["auth"] == "Bearer srk"
+    assert url == "https://proj.supabase.co/storage/v1/object/sign/products/abc/B%201.pdf?token=t&download="
+    # an old public link (Cloudinary) is passed through until its file is moved
+    assert asyncio.run(dl_storage.signed_file_url("https://res.cloudinary.com/x/b.pdf")) == "https://res.cloudinary.com/x/b.pdf"
