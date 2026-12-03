@@ -183,7 +183,7 @@ def test_purchase_email_links_the_book_that_was_bought():
     from app.core.email_templates import BOOK_SUBJECT, BOOK_SUBJECT_SEARCH
 
     subject, html = purchase_email("Asha Rao", [_book(4, "https://cdn/book-4.pdf")], "SGD 27.75")
-    assert subject == BOOK_SUBJECT == "Important: Welcome to the World of NumberSaysSo — Your Book Is Ready"
+    assert subject == BOOK_SUBJECT == "Important: Welcome to the World of NumberSaysSo - Your Book Is Ready"
     assert BOOK_SUBJECT_SEARCH in subject  # the phrase the checkout screen tells buyers to search for
     assert 'href="https://cdn/book-4.pdf"' in html and "Variant 4" in html and "Your copy is ready" in html and "?book=1" in html
     _, many = purchase_email("A", [_book(1, "https://cdn/1.pdf"), _book(2, "https://cdn/2.pdf")], "SGD 55.50")
@@ -215,7 +215,7 @@ def test_birthday_email_uses_first_name_and_support_address():
     from app.core.email_templates import birthday_email
 
     subject, html = birthday_email("Asha Rao", "https://u/x")
-    assert subject == "🎂 Happy Birthday, Asha — Your New Year Around the Sun Begins"
+    assert subject == "🎂 Happy Birthday, Asha - Your New Year Around the Sun Begins"
     assert "Namaste Asha," in html and "?book=1" in html and "support@my-lifechoices.com" in html and "yogi.sk7" not in html
     assert "https://u/x" in html
 
@@ -240,7 +240,7 @@ def test_course_email_links_the_zip_without_the_numerology_letter():
 
     course = {"item_id": "course-ttc200", "type": "course", "title": "RYS TTC200", "subtitle": "tagline", "pdf_url": "https://cdn/c.zip", "detail": ""}
     _, html = purchase_email("Asha Rao", [course], "SGD 27.75")
-    assert 'href="https://cdn/c.zip"' in html and "RYS TTC200 — course materials (ZIP, 3 books)" in html
+    assert 'href="https://cdn/c.zip"' in html and "RYS TTC200 - course materials (ZIP, 3 books)" in html
     assert "Cosmic Blueprint" not in html and "Namaste, Asha." in html
 
 

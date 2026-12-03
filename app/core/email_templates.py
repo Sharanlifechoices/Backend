@@ -14,7 +14,7 @@ _BG = "#050510"
 _CARD = "#0f0f2d"
 SITE_LABEL = "www.my-lifechoices.com"
 CONTACT_EMAIL = "support@my-lifechoices.com"  # the one support address used in every email
-BOOK_SUBJECT = "Important: Welcome to the World of NumberSaysSo — Your Book Is Ready"
+BOOK_SUBJECT = "Important: Welcome to the World of NumberSaysSo - Your Book Is Ready"
 BOOK_SUBJECT_SEARCH = "Welcome to the World of NumberSaysSo"  # what the checkout screen tells buyers to search for
 LOVE_BOOK_SUBJECT = "Your copy of The Old Fart's Guide to Love by Numbers is ready"
 
@@ -99,7 +99,7 @@ def first_name(name: str) -> str:
 
 def _signature(closing: str = "With warmth and light,") -> str:
     return (
-        "<p>Keep your vibration high. Stay aligned with your Dharma. And remember —<br><strong>Numbers Say So.</strong></p>"
+        "<p>Keep your vibration high. Stay aligned with your Dharma. And remember -<br><strong>Numbers Say So.</strong></p>"
         f"<p>{escape(closing)}<br><strong>Sharan Ji Baba</strong><br>"
         f'🌐 <a style="color:{_GOLD}" href="{escape(settings.frontend_url, quote=True)}">{escape(SITE_LABEL)}</a><br>'
         f"✉️ {escape(CONTACT_EMAIL)}</p>"
@@ -108,8 +108,8 @@ def _signature(closing: str = "With warmth and light,") -> str:
 
 def book_label(item: dict) -> str:
     if item.get("type") == "course":  # a course's subtitle is a tagline; say what the download is instead
-        return f"{item['title']} — course materials (ZIP, 3 books)"
-    return f"{item['title']} — {item['subtitle']}" if item.get("subtitle") else item["title"]
+        return f"{item['title']} - course materials (ZIP, 3 books)"
+    return f"{item['title']} - {item['subtitle']}" if item.get("subtitle") else item["title"]
 
 
 _NUMEROLOGY_BOOK_ID = re.compile(r"^book-\d$")
@@ -148,7 +148,7 @@ def purchase_email(name: str, items: list[dict], total_label: str) -> tuple[str,
 
     if not books:
         body = (
-            _letter(f"Namaste, {first_name(name)}.", "Thank you — your payment is received and your session is on its way to being confirmed.")
+            _letter(f"Namaste, {first_name(name)}.", "Thank you - your payment is received and your session is on its way to being confirmed.")
             + session_html
             + _signature()
             + paid
@@ -162,7 +162,7 @@ def purchase_email(name: str, items: list[dict], total_label: str) -> tuple[str,
         if b.get("pdf_url"):
             links += _button(f"Download: {book_label(b)}", b["pdf_url"])
         else:  # misconfigured catalog row: never send a dead button, ask them to write in
-            links += f"<p><strong>{escape(book_label(b))}</strong> — your link is being prepared, just reply to this email.</p>"
+            links += f"<p><strong>{escape(book_label(b))}</strong> - your link is being prepared, just reply to this email.</p>"
     if any(b.get("pdf_url") for b in books):
         links += (
             f'<p style="font-size:12px;color:#8a87a6">For your security, {"these links work" if many else "this link works"} '
@@ -170,9 +170,9 @@ def purchase_email(name: str, items: list[dict], total_label: str) -> tuple[str,
             "profile for a fresh one.</p>"
         )
     ready = (
-        "**Your copies are ready —** here are your one-time, non-editable download links. They're yours alone, so save them somewhere safe once you've claimed them:"
+        "**Your copies are ready -** here are your one-time, non-editable download links. They're yours alone, so save them somewhere safe once you've claimed them:"
         if many
-        else "**Your copy is ready —** here's your one-time, non-editable download link. It's yours alone, so save it somewhere safe once you've claimed it:"
+        else "**Your copy is ready -** here's your one-time, non-editable download link. It's yours alone, so save it somewhere safe once you've claimed it:"
     )
     if not numerology:
         # Solo purchase of the Love by Numbers book gets its own warm, specific letter.
@@ -186,7 +186,7 @@ def purchase_email(name: str, items: list[dict], total_label: str) -> tuple[str,
                     "and waiting for you.",
                     "Whether you have been together five years or fifty, this little book is here to help the two of you speak "
                     "more kindly, understand each other's ways, laugh a little more, and always make up before bedtime.",
-                    "**Your copy is ready —** here's your one-time, non-editable download link. It's yours alone, so save it "
+                    "**Your copy is ready -** here's your one-time, non-editable download link. It's yours alone, so save it "
                     "somewhere safe once you've claimed it. (Your book and its little Book Guide are both inside.)",
                 )
                 + links
@@ -213,7 +213,7 @@ def purchase_email(name: str, items: list[dict], total_label: str) -> tuple[str,
         body = (
             _letter(
                 f"Namaste, {first_name(name)}.",
-                "Thank you — your payment is received and your download is ready.",
+                "Thank you - your payment is received and your download is ready.",
                 ready,
             )
             + links
@@ -228,9 +228,9 @@ def purchase_email(name: str, items: list[dict], total_label: str) -> tuple[str,
             "Namaste, and welcome.",
             "You just did more than buy a book. You stepped into your Cosmic Blueprint.\n"
             "I'm Sharan Ji Baba. For half a lifetime, I've dived into the deep end of Vedic, Chinese, and Egyptian energy sciences, "
-            "astrology, and yogic practice — so you don't have to drown in the shallow end of life's confusion.",
+            "astrology, and yogic practice - so you don't have to drown in the shallow end of life's confusion.",
             "What you're holding is your blueprint and your stepping stones. Woven through it is something more: the Chronicle of "
-            "Suryaloka — the story behind the numbers, of a King and Queen who were also a Sun and a Moon, and seven children who "
+            "Suryaloka - the story behind the numbers, of a King and Queen who were also a Sun and a Moon, and seven children who "
             "became seven planets. Read it as guidance. Read it as myth. Either way, it's here to show you what the numbers have been "
             "trying to tell you all along.",
             ready,
@@ -239,7 +239,7 @@ def purchase_email(name: str, items: list[dict], total_label: str) -> tuple[str,
         + _letter(
             "I firmly believe foreknowledge is power. If you know what's coming, you can meet it differently. So take your time, "
             "sit with what resonates, and let the rest go.",
-            "And if this book leaves you wanting more —\n"
+            "And if this book leaves you wanting more -\n"
             "A personal reading decodes your specific 9-year cycles, so you catch the pitfalls and negotiate success.",
             "If that calls to you, you're always welcome to book a session, whenever it feels right.",
         )
@@ -267,20 +267,20 @@ def followup_email(name: str, item_titles: list[str] | None = None, unsubscribe_
         _letter(
             "Namaste, and welcome back.",
             "By now, you've had a little time with your book. Some pages you probably read once and moved on.\n"
-            "Others — I'd guess — you read twice, because something in them felt a little too accurate.\n"
+            "Others - I'd guess - you read twice, because something in them felt a little too accurate.\n"
             "That's not a coincidence. That's the numbers doing their work.",
             "I'd love to hear what landed for you.",
             "What did you learn about yourself that you didn't expect?\n"
             "What part of your Chronicle felt like it was written about you, specifically?\n"
-            "Where did it challenge you — or confirm something you already knew deep down?",
+            "Where did it challenge you - or confirm something you already knew deep down?",
             "Just hit reply and tell me. I read every single one myself, and your reflections often become the seed for the next "
             "chapter someone else needs.",
-            "Here's the thing about a book, though — it can only take you as far as the page.\n"
+            "Here's the thing about a book, though - it can only take you as far as the page.\n"
             "A personal reading takes you further. It maps your own 9-year cycles, the days that work for you and the ones that "
-            "don't, so you're not just understanding your pattern — you're finally working with it instead of against it. "
+            "don't, so you're not just understanding your pattern - you're finally working with it instead of against it. "
             "That's the part a book alone can't give you.",
             "If you've read this far and you're curious what that would look like for you, I'm not going anywhere. Reply to this "
-            "email, message me on WhatsApp, or book a slot directly through the website — whichever feels easiest.",
+            "email, message me on WhatsApp, or book a slot directly through the website - whichever feels easiest.",
         )
         + _button("Book a session", booking_url())
         + _signature()
@@ -294,23 +294,23 @@ def birthday_email(name: str, unsubscribe_url: str = "") -> tuple[str, str]:
         _letter(
             f"🙏 Namaste {first},",
             "Happy Birthday from all of us at My LifeChoices!",
-            "Today isn't just another day on the calendar — it's the start of a brand new cycle around the sun for you. "
+            "Today isn't just another day on the calendar - it's the start of a brand new cycle around the sun for you. "
             "A fresh set of numbers, a fresh set of possibilities.",
             "I'm Sharan Ji Baba, and on this day especially, I like to remind the NumberSaysSo family: your birthday is when your "
-            "personal energy resets. It's the best time to pause, reflect, and ask — what do I want this year to carry?",
-            "If you've ever been curious about what your numbers say about the year ahead — your 9-year cycles, what's opening up, "
-            "what's winding down — this is the perfect moment for a personal reading.",
+            "personal energy resets. It's the best time to pause, reflect, and ask - what do I want this year to carry?",
+            "If you've ever been curious about what your numbers say about the year ahead - your 9-year cycles, what's opening up, "
+            "what's winding down - this is the perfect moment for a personal reading.",
             "Whenever you're ready, I'm just a message away 👇",
         )
         + _button("Book a personal reading", booking_url())
         + _letter("Wishing you a year of clarity, alignment, and high vibration ✨")
         + (
-            "<p>Keep shining,<br>— <strong>Sharan Ji Baba</strong><br>"
+            "<p>Keep shining,<br><strong>Sharan Ji Baba</strong><br>"
             f'<a style="color:{_GOLD}" href="{escape(settings.frontend_url, quote=True)}">{escape(SITE_LABEL)}</a><br>'
             f"✉️ {escape(CONTACT_EMAIL)}</p>"
         )
     )
-    return f"🎂 Happy Birthday, {first} — Your New Year Around the Sun Begins", _layout("", body, _unsub_footer(unsubscribe_url), support=False)
+    return f"🎂 Happy Birthday, {first} - Your New Year Around the Sun Begins", _layout("", body, _unsub_footer(unsubscribe_url), support=False)
 
 
 def newsletter_email(subject: str, body_html: str, unsubscribe_url: str) -> tuple[str, str]:
