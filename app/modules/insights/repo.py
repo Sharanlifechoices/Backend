@@ -1,0 +1,87 @@
+"""Read-only data access for the Insights tab (service-role client).
+
+Only the columns the charts need are read, and only totals leave the back office: no name, email,
+phone or date of birth is ever part of the /admin/insights response.
+"""
+
+from __future__ import annotations
+
+from datetime import datetime, timezone
+from typing import Optional
+
+from postgrest.exceptions import APIError
+
+from app.core.supabase_client import get_service_client
+
+_PAGE = 1000
+
+
+def _iso(dt: datetime) -> str:
+    return dt.astimezone(timezone.utc).isoformat()
+
+
+class InsightsRepo:
+    def __init__(self) -> None:
+        self._db = get_service_client()
+        self.has_lead_sources = True   # migration 0018 columns present
+        self.has_contact_leads = True  # migration 0018 table present
+
+    def _all(self, build) -> list[dict]:
+        rows: list[dict] = []
+        while True:
+            page = build().range(len(rows), len(rows) + _PAGE - 1).execute().data
+            rows.extend(page)
+            if len(page) < _PAGE:
+                return rows
+
+    def _with_channel(self, table: str, cols: str, build) -> list[dict]:
+        """Read `cols, channel`; before migration 0018 the column is missing, so read without it."""
+        try:
+            return self._all(lambda: build(self._db.table(table).select(f"{cols}, channel")))
+        except APIError:
+            self.has_lead_sources = False
+            return self._all(lambda: build(self._db.table(table).select(cols)))
+
+    # -- people -----------------------------------------------------------------------------
+    def profiles(self) -> list[dict]:
+        """All accounts (for completeness, birthdays and karmic numbers) with the flags the charts need."""
+        return self._with_channel(
+            "profiles", "user_id, full_name, phone, dob, email_verified, is_unsubscribed, created_at",
+            lambda q: q.order("created_at"),
+        )
+
+    def enquiries(self, since: datetime) -> list[dict]:
+        return self._with_channel(
+            "retreat_enquiries", "id, created_at, status, source", lambda q: q.gte("created_at", _iso(since)).order("created_at"),
+        )
+
+    def enquiry_status(self) -> list[dict]:
+        return self._all(lambda: self._db.table("retreat_enquiries").select("status, created_at").order("created_at"))
+
+    def contact_leads(self, since: Optional[datetime] = None) -> list[dict]:
+        def build():
+            q = self._db.table("contact_leads").select("id, created_at, status, dob, channel")
+            return (q.gte("created_at", _iso(since)) if since else q).order("created_at")
+        try:
+            return self._all(build)
+        except APIError:
+            self.has_contact_leads = False
+            return []
+
+    # -- money ------------------------------------------------------------------------------
+    def orders(self, since: datetime) -> list[dict]:
+        return self._with_channel(
+            "orders", "id, user_id, email, status, total_minor, currency, created_at, paid_at, order_items(item_id, type, price_minor, currency)",
+            lambda q: q.gte("created_at", _iso(since)).order("created_at"),
+        )
+
+    # -- messages ---------------------------------------------------------------------------
+    def email_log(self, since: datetime) -> list[dict]:
+        return self._all(lambda: self._db.table("email_log").select("kind, status, dedupe_key, created_at").gte("created_at", _iso(since)).order("created_at"))
+
+    def newsletters(self, since: datetime) -> list[dict]:
+        return self._db.table("newsletters").select("id, status, sent_count, failed_count, started_at").gte("started_at", _iso(since)).execute().data
+
+
+def get_insights_repo() -> InsightsRepo:
+    return InsightsRepo()

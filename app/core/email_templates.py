@@ -127,7 +127,28 @@ def _is_love_book(item: dict) -> bool:
     return item.get("type") == "book" and item.get("item_id") == _LOVE_BOOK_ID
 
 
-def purchase_email(name: str, items: list[dict], total_label: str) -> tuple[str, str]:
+def receipt_html(receipt: dict) -> str:
+    """The receipt block at the end of the order email: number, date, payment reference, each item and the total."""
+    muted = "color:#8a87a6"
+    rows = "".join(
+        f'<tr><td style="padding:4px 0">{escape(title)}</td><td style="padding:4px 0;text-align:right;white-space:nowrap">{escape(price)}</td></tr>'
+        for title, price in receipt.get("lines", [])
+    )
+    meta = [("Receipt number", receipt.get("number", "")), ("Date paid", receipt.get("date", "")), ("Payment reference", receipt.get("payment_ref", ""))]
+    meta_html = "".join(f'<tr><td style="padding:2px 0;{muted}">{escape(k)}</td><td style="padding:2px 0;text-align:right">{escape(v)}</td></tr>' for k, v in meta if v)
+    return (
+        '<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin-top:24px;border-top:1px solid #e6e3f0;'
+        'padding-top:12px;font-size:13px;color:#4a4766">'
+        f'<tr><td colspan="2" style="padding:0 0 6px;font-weight:bold;color:#2d2a4a">Your receipt</td></tr>{meta_html}'
+        f'<tr><td colspan="2" style="padding:6px 0 0"></td></tr>{rows}'
+        f'<tr><td style="padding:6px 0;border-top:1px solid #e6e3f0;font-weight:bold">Total paid</td>'
+        f'<td style="padding:6px 0;border-top:1px solid #e6e3f0;text-align:right;font-weight:bold;white-space:nowrap">{escape(receipt.get("total", ""))}</td></tr>'
+        f'<tr><td colspan="2" style="padding:6px 0 0;font-size:11px;{muted}">My LifeChoices · {escape(SITE_LABEL)}. Please keep this email as your receipt.</td></tr>'
+        "</table>"
+    )
+
+
+def purchase_email(name: str, items: list[dict], total_label: str, receipt: dict | None = None) -> tuple[str, str]:
     """Order confirmation in Sharan's voice. Books and courses get that item's own download link; the numerology
     onboarding letter is only used when a Numbers Say So book is in the order."""
     books = [i for i in items if is_deliverable(i.get("type", ""))]
@@ -144,7 +165,7 @@ def purchase_email(name: str, items: list[dict], total_label: str) -> tuple[str,
             f"<p>Your session request{'s' if len(sessions) > 1 else ''}:</p><ul>{rows}</ul>"
             "<p>My team will confirm your slot with you personally.</p>"
         )
-    paid = f'<p style="font-size:12px;color:#8a87a6">Paid: {escape(total_label)}</p>'
+    paid = receipt_html(receipt) if receipt else f'<p style="font-size:12px;color:#8a87a6">Paid: {escape(total_label)}</p>'
 
     if not books:
         body = (

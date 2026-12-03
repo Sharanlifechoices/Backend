@@ -14,6 +14,7 @@ from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request, s
 from fastapi.concurrency import run_in_threadpool
 from pydantic import BaseModel, Field
 
+from app.core.attribution import Attribution, attribution_fields
 from app.core.config import settings
 from app.core.email_templates import BOOK_SUBJECT_SEARCH
 from app.core.logging_setup import log_event
@@ -30,7 +31,7 @@ from app.modules.downloads.links import PAGE_LINK_SECONDS, download_link
 from app.modules.orders import razorpay as rzp
 from app.modules.orders.razorpay import RazorpayClient, RazorpayError, get_razorpay
 from app.modules.orders.repo import OrdersRepo, get_orders_repo
-from app.modules.orders.service import fulfil_paid_order
+from app.modules.orders.service import fulfil_paid_order, receipt_number
 
 _log = logging.getLogger(__name__)
 router = APIRouter(tags=["orders"])
@@ -38,7 +39,11 @@ router = APIRouter(tags=["orders"])
 _WEBHOOK_EVENTS = {"payment.captured", "order.paid"}
 
 
-class SessionCheckout(BaseModel):
+class CheckoutMeta(BaseModel):
+    attribution: Optional[Attribution] = None  # where the buyer first came from (no personal details)
+
+
+class SessionCheckout(CheckoutMeta):
     item_id: str = Field(min_length=1, max_length=64)
     preferred_date: date
     preferred_time: str = Field(max_length=16)
@@ -61,7 +66,7 @@ def _order_item(line: dict, item: dict) -> dict:
 
 async def _start_checkout(
     user: CurrentUser, lines: list[dict], source: str, catalog: CatalogRepo,
-    repo: OrdersRepo, backend: AuthBackend, razorpay: RazorpayClient,
+    repo: OrdersRepo, backend: AuthBackend, razorpay: RazorpayClient, attribution: Optional[Attribution] = None,
 ) -> dict:
     if not lines:
         raise HTTPException(status.HTTP_400_BAD_REQUEST, detail="Your cart is empty")
@@ -93,7 +98,7 @@ async def _start_checkout(
         repo.create,
         {
             "user_id": user.id, "email": email, "customer_name": profile.get("full_name", ""), "phone": profile.get("phone", ""),
-            "source": source, "total_minor": total, "currency": currency,
+            "source": source, "total_minor": total, "currency": currency, **attribution_fields(attribution),
         },
         items,
     )
@@ -114,13 +119,14 @@ async def _start_checkout(
 
 @router.post("/checkout", dependencies=[Depends(rate_limit("checkout", 20, 600))])
 async def checkout(
+    body: Optional[CheckoutMeta] = None,
     user: CurrentUser = Depends(get_current_user), cart: CartRepo = Depends(get_cart_repo),
     catalog: CatalogRepo = Depends(warm_catalog), repo: OrdersRepo = Depends(get_orders_repo),
     backend: AuthBackend = Depends(get_backend), razorpay: RazorpayClient = Depends(get_razorpay),
 ):
     """Pay for everything currently in the server-side cart."""
     lines = await run_in_threadpool(cart.lines, user.id)
-    return await _start_checkout(user, lines, "cart", catalog, repo, backend, razorpay)
+    return await _start_checkout(user, lines, "cart", catalog, repo, backend, razorpay, body.attribution if body else None)
 
 
 @router.post("/checkout/session", dependencies=[Depends(rate_limit("checkout", 20, 600))])
@@ -134,7 +140,7 @@ async def checkout_session(
     if item is None or not item["requires_schedule"]:
         raise HTTPException(status.HTTP_400_BAD_REQUEST, detail="Please choose a session to book")
     line = {"item_id": body.item_id, "preferred_date": body.preferred_date, "preferred_time": body.preferred_time}
-    return await _start_checkout(user, [line], "direct", catalog, repo, backend, razorpay)
+    return await _start_checkout(user, [line], "direct", catalog, repo, backend, razorpay, body.attribution)
 
 
 def _order_view(order: dict, items: list[dict], catalog: CatalogRepo | None = None) -> dict:
@@ -149,6 +155,7 @@ def _order_view(order: dict, items: list[dict], catalog: CatalogRepo | None = No
     view = {
         "id": order["id"], "status": order["status"], "total_minor": order["total_minor"], "currency": order["currency"],
         "paid_at": order.get("paid_at"), "created_at": order.get("created_at"), "items": out_items,
+        "receipt_number": receipt_number(order["id"]),
     }
     if order["status"] == "paid" and any(is_deliverable(i["type"]) for i in items):
         # lets the checkout-success screen say where the book was sent and what to search for if it is not in the inbox

@@ -19,6 +19,7 @@ from fastapi.concurrency import run_in_threadpool
 from pydantic import BaseModel, EmailStr, Field, field_validator, model_validator
 
 from app.core.admin_auth import AdminIdentity, require_admin
+from app.core.attribution import Attribution, attribution_fields
 from app.core.config import settings
 from app.core.email import send_email
 from app.core.email_templates import retreat_ack_email, retreat_notify_email
@@ -77,6 +78,7 @@ class WebsiteEnquiry(EnquiryFields):
     email: EmailStr  # the website form always needs an email for the thank-you
     contact_consent: bool
     company: str = Field("", max_length=200)  # hidden honeypot field: real people leave it empty
+    attribution: Optional[Attribution] = None  # where they first came from (no personal details)
 
     @field_validator("contact_consent")
     @classmethod
@@ -139,7 +141,8 @@ async def submit_enquiry(body: WebsiteEnquiry, background: BackgroundTasks, repo
         return {"received": True}
     check_key(f"retreat-enquiry:email:{body.email.lower()}", 3, 3600)
     row = {**body.row(), "source": "website", "contact_consent": True,
-           "consent_text": CONTACT_CONSENT_TEXT + (" " + MARKETING_CONSENT_TEXT if body.marketing_consent else "")}
+           "consent_text": CONTACT_CONSENT_TEXT + (" " + MARKETING_CONSENT_TEXT if body.marketing_consent else ""),
+           **attribution_fields(body.attribution)}
     enquiry = await run_in_threadpool(repo.create, row)
     log_event(_log, "retreat enquiry received", {"enquiry_id": enquiry["id"], "source": "website"})
     background.add_task(_send_emails, repo, enquiry, True)

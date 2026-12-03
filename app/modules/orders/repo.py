@@ -6,6 +6,7 @@ from datetime import datetime, timezone
 from typing import Optional
 from uuid import UUID
 
+from app.core.attribution import insert_tolerant
 from app.core.supabase_client import get_service_client
 from app.modules.catalog.types import is_deliverable
 
@@ -20,7 +21,7 @@ class OrdersRepo:
 
     # -- creation ---------------------------------------------------------------------
     def create(self, order: dict, items: list[dict]) -> dict:
-        row = self._db.table("orders").insert(order).execute().data[0]
+        row = insert_tolerant(self._db.table("orders"), order)[0]
         rows = self._db.table("order_items").insert([{**i, "order_id": row["id"]} for i in items]).execute().data
         return {**row, "items": rows}
 

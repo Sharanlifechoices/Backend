@@ -6,6 +6,7 @@ from typing import Optional
 
 from pydantic import BaseModel, EmailStr, Field, field_validator
 
+from app.core.attribution import Attribution
 from app.core.passwords import validate_password
 
 _PHONE_RE = re.compile(r"^\+?[0-9][0-9 ()\-]{6,19}$")
@@ -42,6 +43,7 @@ class SignUpRequest(_EmailModel):
     dob: date
     phone: str = ""
     password: str = Field(max_length=128)
+    attribution: Optional[Attribution] = None  # where they first came from (no personal details)
 
     _v_password = field_validator("password")(validate_password)
     _v_phone = field_validator("phone")(_clean_phone)

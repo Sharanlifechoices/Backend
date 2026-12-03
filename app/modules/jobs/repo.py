@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
 from typing import Optional
+from uuid import uuid4
 
 from postgrest.exceptions import APIError
 
@@ -45,6 +46,14 @@ class EmailLogRepo:
         self._db.table("email_log").update(
             {"status": "sent", "provider_id": provider_id, "updated_at": _iso(datetime.now(timezone.utc))}
         ).eq("dedupe_key", key).execute()
+
+    def record(self, kind: str, recipient: str, status: str, provider_id: str = "", error: str = "") -> None:
+        """One line per email sent outside the daily jobs (welcome, order, retreat, sign-in codes...)."""
+        now = _iso(datetime.now(timezone.utc))
+        self._db.table("email_log").insert({
+            "dedupe_key": f"log:{kind}:{uuid4().hex}", "kind": kind, "recipient": recipient, "status": status,
+            "provider_id": provider_id or None, "error": (error or None) and error[:500], "created_at": now, "updated_at": now,
+        }).execute()
 
     def mark_failed(self, key: str, error: str) -> None:
         self._db.table("email_log").update(
