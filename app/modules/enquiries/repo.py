@@ -5,6 +5,7 @@ from __future__ import annotations
 from datetime import datetime, timezone
 from typing import Optional
 
+from app.core.attribution import insert_tolerant
 from app.core.supabase_client import get_service_client
 from app.modules.admin.repo import _search_term
 
@@ -20,7 +21,7 @@ class EnquiriesRepo:
         self._db = get_service_client()
 
     def create(self, row: dict) -> dict:
-        return self._db.table("retreat_enquiries").insert(row).execute().data[0]
+        return insert_tolerant(self._db.table("retreat_enquiries"), row)[0]
 
     def get(self, enquiry_id: str) -> Optional[dict]:
         rows = self._db.table("retreat_enquiries").select("*").eq("id", enquiry_id).limit(1).execute().data

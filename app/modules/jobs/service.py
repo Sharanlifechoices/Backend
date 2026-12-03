@@ -44,7 +44,7 @@ async def send_once(
             return
         subject, html = build()
         try:
-            result = await send_email(to=to, subject=subject, html=html, kind=kind, headers=headers)
+            result = await send_email(to=to, subject=subject, html=html, kind=kind, headers=headers, record=False)
         except Exception as exc:
             await asyncio.to_thread(log.mark_failed, key, f"{type(exc).__name__}: {exc}")
             raise

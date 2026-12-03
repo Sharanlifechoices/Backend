@@ -1,0 +1,266 @@
+"""Insights tab, Contact Us leads, lead sources, email log and receipts."""
+
+import json
+from datetime import datetime, timedelta, timezone
+
+import pytest
+from fastapi.testclient import TestClient
+
+from app.core import email as email_mod
+from app.core import rate_limit
+from app.core.attribution import Attribution, attribution_fields, channel_for
+from app.core.config import settings
+from app.core.email_templates import purchase_email
+from app.main import app
+from app.modules.insights import ga4, mira
+from app.modules.insights.repo import get_insights_repo
+from app.modules.insights.service import karmic, summarise
+from app.modules.leads.repo import get_leads_repo
+from app.modules.orders.service import build_receipt, receipt_number
+
+SECRET = "admin-secret-for-tests"
+H = {"X-Admin-Secret": SECRET}
+NOW = datetime(2026, 12, 3, 9, 0, tzinfo=timezone.utc)
+
+
+def ago(days=0, hours=0):
+    return (NOW - timedelta(days=days, hours=hours)).isoformat()
+
+
+# ---- attribution -------------------------------------------------------------------------
+@pytest.mark.parametrize("data,expected", [
+    ({"source": "instagram", "medium": "social"}, "instagram"),
+    ({"source": "ig"}, "instagram"),
+    ({"source": "fb", "campaign": "numbersayso"}, "facebook"),
+    ({"medium": "email", "source": "newsletter"}, "email"),
+    ({"referrer": "https://l.instagram.com/x?y=1"}, "instagram"),
+    ({"referrer": "www.google.com"}, "google"),
+    ({"referrer": "chatgpt.com"}, "ai"),
+    ({"referrer": "www.my-lifechoices.com"}, "website"),
+    ({"landing": "/retreats"}, "direct"),
+    ({"source": "partnersite"}, "other"),
+])
+def test_channel_labels(data, expected):
+    assert channel_for(Attribution(**data)) == expected
+
+
+def test_attribution_keeps_no_query_strings_or_paths_from_other_sites():
+    a = Attribution(referrer="https://mail.example.com/inbox?u=asha@example.com", landing="/books?email=asha@example.com#x", bogus="x")
+    fields = attribution_fields(a)
+    assert "asha" not in json.dumps(fields)
+    assert fields["attribution"] == {"referrer": "mail.example.com", "landing": "/books"}
+    assert attribution_fields(None) == {} and attribution_fields(Attribution()) == {}
+
+
+# ---- aggregation -------------------------------------------------------------------------
+def rows():
+    profiles = [
+        {"user_id": "u1", "full_name": "A", "phone": "+65 1", "dob": "1990-05-14", "email_verified": True, "is_unsubscribed": False, "created_at": ago(2), "channel": "instagram"},
+        {"user_id": "u2", "full_name": "B", "phone": "", "dob": "1985-12-05", "email_verified": False, "is_unsubscribed": True, "created_at": ago(10), "channel": ""},
+        {"user_id": "u3", "full_name": "C", "phone": "", "dob": None, "email_verified": True, "is_unsubscribed": False, "created_at": ago(45)},
+    ]
+    enquiries = [{"id": "e1", "created_at": ago(1, 1), "status": "new", "source": "website", "channel": "google"},
+                 {"id": "e2", "created_at": ago(3), "status": "replied", "source": "whatsapp", "channel": ""}]
+    status = enquiries + [{"status": "new", "created_at": ago(0, 2)}]
+    leads = [{"id": "l1", "created_at": ago(4), "status": "new", "dob": "2000-01-01", "channel": "facebook"}]
+    orders = [
+        {"id": "o1", "email": "x", "status": "paid", "total_minor": 2775, "currency": "SGD", "created_at": ago(5), "paid_at": ago(5), "channel": "instagram",
+         "order_items": [{"item_id": "book-3", "type": "book", "price_minor": 2775}]},
+        {"id": "o2", "email": "y", "status": "created", "total_minor": 9600, "currency": "SGD", "created_at": ago(6), "paid_at": None,
+         "order_items": [{"item_id": "svc", "type": "service", "price_minor": 9600}]},
+        {"id": "o3", "email": "z", "status": "paid", "total_minor": 1575, "currency": "SGD", "created_at": ago(40), "paid_at": ago(40),
+         "order_items": [{"item_id": "book-love", "type": "book", "price_minor": 1575}]},
+    ]
+    log = [{"kind": "welcome", "status": "sent", "created_at": ago(2)}, {"kind": "purchase", "status": "failed", "created_at": ago(5)},
+           {"kind": "birthday", "status": "sent", "created_at": ago(50)}]
+    return dict(profiles=profiles, enquiries=enquiries, enquiry_status=status, leads=leads, orders=orders, email_log=log, newsletters=[])
+
+
+def test_summary_counts_this_period_and_the_one_before():
+    out = summarise(days=30, now=NOW, **rows())
+    k = out["kpis"]
+    assert k["signups"] == {"value": 2, "previous": 1, "change_pct": 100.0}
+    assert k["retreat_enquiries"]["value"] == 2 and k["contact_leads"]["value"] == 1
+    assert k["new_contacts"]["value"] == 5 and k["paid_orders"] == {"value": 1, "previous": 1, "change_pct": 0.0}
+    assert out["revenue"] == [{"currency": "SGD", "minor": 2775, "previous_minor": 1575}]
+    assert out["period"]["bucket"] == "day" and sum(b["signups"] for b in out["contacts_series"]) == 2
+    assert {s["channel"]: s["count"] for s in out["sources"]} == {"instagram": 1, "unknown": 1, "google": 1, "whatsapp": 1, "facebook": 1}
+    assert out["funnel"] == {"visitors": None, "contacts": 5, "verified": 1, "checkout_started": 2, "paid": 1}
+    assert out["completeness"] == {"total": 3, "name": 3, "email": 3, "verified": 2, "dob": 2, "phone": 1, "subscribed": 2}
+    assert out["products"] == [{"group": "Numbers Say So books", "currency": "SGD", "items": 1, "minor": 2775}]
+    assert out["birthdays"]["with_dob"] == 3 and out["birthdays"]["next_7_days"] == 1  # 5 Dec is within 7 days of 3 Dec
+    assert out["emails"][0]["kind"] == "welcome" and out["emails"][1] == {"kind": "purchase", "label": "Order confirmation and receipt", "sent": 0, "failed": 1, "pending": 0}
+    assert out["enquiries"] == {"by_status": {"new": 2, "replied": 1, "booked": 0, "closed": 0}, "waiting_24h": 1}
+
+
+def test_karmic_matches_the_website():
+    assert karmic("1990-05-14") == 2 and karmic("2000-01-01") == 4 and karmic(None) is None
+
+
+def test_year_view_uses_monthly_buckets():
+    out = summarise(days=365, now=NOW, **rows())
+    assert out["period"]["bucket"] == "month" and len(out["contacts_series"]) == 13
+
+
+# ---- endpoint ------------------------------------------------------------------------------
+class FakeInsightsRepo:
+    has_lead_sources = True
+    has_contact_leads = True
+
+    def __init__(self):
+        r = rows()
+        for p in r["profiles"]:
+            p["email"] = "secret-person@example.com"
+        self.r = r
+
+    def profiles(self): return self.r["profiles"]
+    def enquiries(self, since): return self.r["enquiries"]
+    def enquiry_status(self): return self.r["enquiry_status"]
+    def contact_leads(self, since=None): return self.r["leads"]
+    def orders(self, since): return self.r["orders"]
+    def email_log(self, since): return self.r["email_log"]
+    def newsletters(self, since): return []
+
+
+@pytest.fixture
+def admin(monkeypatch):
+    rate_limit.reset_all()
+    monkeypatch.setattr(settings, "admin_secret", SECRET)
+    app.dependency_overrides[get_insights_repo] = FakeInsightsRepo
+    yield TestClient(app)
+    app.dependency_overrides.pop(get_insights_repo, None)
+
+
+def test_insights_need_admin_sign_in(admin):
+    assert admin.get("/admin/insights").status_code in (401, 403)
+
+
+def test_insights_return_totals_and_no_personal_details(admin, monkeypatch):
+    monkeypatch.setattr(settings, "ga4_property_id", "")
+    monkeypatch.setattr(settings, "elevenlabs_api_key", "")
+    r = admin.get("/admin/insights?days=90", headers=H)
+    assert r.status_code == 200
+    body = r.json()
+    assert body["ga4"] == {"configured": False} and body["mira"] == {"configured": False}
+    assert body["setup"] == {"lead_sources": True, "contact_leads": True, "ga4": False, "mira": False, "whatsapp": False}
+    for secret in ("secret-person", "1990-05-14", "+65 1"):
+        assert secret not in r.text
+    assert admin.get("/admin/insights?days=12", headers=H).status_code == 422
+
+
+def test_ga4_visitors_fill_the_top_of_the_funnel(admin, monkeypatch):
+    async def fake_ga(days):
+        return {"configured": True, "visitors": 4820, "events": {"whatsapp_click": 7}}
+
+    async def fake_mira(days):
+        return {"configured": True, "error": "ElevenLabs did not answer. Check the API key."}
+
+    monkeypatch.setattr(ga4, "fetch", fake_ga)
+    monkeypatch.setattr(mira, "fetch", fake_mira)
+    body = admin.get("/admin/insights?days=30", headers=H).json()
+    assert body["funnel"]["visitors"] == 4820 and body["setup"]["ga4"] is True and body["setup"]["mira"] is False
+
+
+def test_mira_summary():
+    out = mira.summarise([
+        {"start_time_unix_secs": 1764748800, "call_duration_secs": 90, "call_successful": "success", "main_language": "en", "conversation_initiation_source": "widget"},
+        {"start_time_unix_secs": 1764748900, "call_duration_secs": 30, "call_successful": "failure"},
+    ])
+    assert out["conversations"] == 2 and out["minutes"] == 2.0 and out["outcomes"] == {"success": 1, "failure": 1}
+    assert out["languages"] == {"en": 1, "unknown": 1} and out["by_day"] == [{"date": "2025-12-03", "count": 2}]
+
+
+# ---- Contact Us leads ------------------------------------------------------------------------
+class FakeLeadsRepo:
+    def __init__(self):
+        self.rows = []
+
+    def create(self, row):
+        row = {**row, "id": f"lead-{len(self.rows) + 1}", "status": "new"}
+        self.rows.append(row)
+        return row
+
+    def list(self, status, q, limit, offset):
+        rows = [r for r in self.rows if not status or r["status"] == status]
+        return rows, len(rows)
+
+    def counts(self):
+        return {s: sum(r["status"] == s for r in self.rows) for s in ("new", "replied", "customer", "closed")}
+
+    def update(self, lead_id, changes):
+        row = next((r for r in self.rows if r["id"] == lead_id), None)
+        if row:
+            row.update(changes)
+        return row
+
+
+@pytest.fixture
+def leads(monkeypatch):
+    rate_limit.reset_all()
+    monkeypatch.setattr(settings, "admin_secret", SECRET)
+    repo = FakeLeadsRepo()
+    app.dependency_overrides[get_leads_repo] = lambda: repo
+    client = TestClient(app)
+    client.repo = repo
+    yield client
+    app.dependency_overrides.pop(get_leads_repo, None)
+
+
+LEAD = {"name": " Asha ", "email": "Asha@Example.com", "dob": "1990-05-14", "contact_consent": True,
+        "attribution": {"source": "instagram", "landing": "/books?x=1"}}
+
+
+def test_contact_lead_is_saved_with_consent_and_channel(leads):
+    r = leads.post("/contact-leads", json=LEAD)
+    assert r.status_code == 201
+    row = leads.repo.rows[0]
+    assert row["name"] == "Asha" and row["email"] == "asha@example.com" and row["dob"] == "1990-05-14"
+    assert row["channel"] == "instagram" and row["attribution"] == {"source": "instagram", "landing": "/books"}
+    assert row["marketing_consent"] is False and "contact me" in row["consent_text"] and "news" not in row["consent_text"]
+
+
+def test_contact_lead_needs_the_tick_box_and_ignores_bots(leads):
+    assert leads.post("/contact-leads", json={**LEAD, "contact_consent": False}).status_code == 422
+    assert leads.post("/contact-leads", json={**LEAD, "company": "spam"}).status_code == 201
+    assert leads.repo.rows == []
+    assert leads.post("/contact-leads", json={**LEAD, "dob": "2999-01-01"}).status_code == 422
+    assert leads.post("/contact-leads", json={**LEAD, "dob": ""}).status_code == 201
+
+
+def test_admin_lists_and_updates_contact_leads(leads):
+    leads.post("/contact-leads", json=LEAD)
+    assert leads.get("/admin/contact-leads").status_code in (401, 403)
+    body = leads.get("/admin/contact-leads", headers=H).json()
+    assert body["total"] == 1 and body["counts"]["new"] == 1
+    r = leads.patch("/admin/contact-leads/lead-1", json={"status": "replied", "admin_notes": " sent prices "}, headers=H)
+    assert r.json()["status"] == "replied" and r.json()["admin_notes"] == "sent prices"
+    assert leads.patch("/admin/contact-leads/nope", json={"status": "closed"}, headers=H).status_code == 404
+
+
+# ---- email log ----------------------------------------------------------------------------------
+def test_every_email_is_recorded_unless_the_caller_keeps_its_own_log(monkeypatch):
+    seen = []
+    monkeypatch.setattr(settings, "email_mode", "mock")
+    email_mod.set_recorder(lambda *a: seen.append(a))
+    try:
+        import asyncio
+        asyncio.run(email_mod.send_email(to="a@b.c", subject="s", html="<p>x</p>", kind="welcome"))
+        asyncio.run(email_mod.send_email(to="a@b.c", subject="s", html="<p>x</p>", kind="birthday", record=False))
+        email_mod.set_recorder(lambda *a: (_ for _ in ()).throw(RuntimeError("db down")))
+        asyncio.run(email_mod.send_email(to="a@b.c", subject="s", html="<p>x</p>", kind="welcome"))  # never raises
+    finally:
+        email_mod.set_recorder(None)
+    assert seen == [("welcome", "a@b.c", "sent", "mock-welcome", "")]
+
+
+# ---- receipts -----------------------------------------------------------------------------------
+def test_order_email_carries_a_receipt():
+    order = {"id": "1a2b3c4d-0000-0000-0000-000000000000", "total_minor": 12375, "currency": "SGD",
+             "paid_at": "2026-12-02T18:30:00+00:00", "razorpay_payment_id": "pay_ABC123"}
+    items = [{"title": "The Numbers Say So", "price_minor": 2775, "currency": "SGD"}, {"title": "Numerology Session", "price_minor": 9600, "currency": "SGD"}]
+    receipt = build_receipt(order, items)
+    assert receipt["number"] == receipt_number(order["id"]) == "ML-1A2B3C4D"
+    assert receipt["date"] == "03 Dec 2026"  # Singapore time
+    _, html = purchase_email("Asha", [{"type": "service", "title": "Numerology Session"}], "SGD 123.75", receipt)
+    for text in ("Your receipt", "ML-1A2B3C4D", "03 Dec 2026", "pay_ABC123", "SGD 27.75", "SGD 96.00", "SGD 123.75"):
+        assert text in html

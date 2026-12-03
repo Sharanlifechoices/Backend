@@ -60,6 +60,10 @@ class AuthBackend:
         rows = self._admin.table("profiles").update(payload).eq("user_id", user_id).execute().data
         return rows[0]
 
+    def set_first_attribution(self, user_id: str, fields: dict) -> None:
+        """Keep the FIRST place a person came from: only fills a profile that has no channel yet."""
+        self._admin.table("profiles").update(fields).eq("user_id", user_id).eq("channel", "").execute()
+
     # -- users ------------------------------------------------------------------------
     def create_unconfirmed_user(self, email: str, password: str, meta: dict) -> str:
         try:

@@ -7,9 +7,11 @@ Nothing else in the codebase changes.
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import re
 from dataclasses import dataclass
+from typing import Callable, Optional
 from html import unescape
 
 import httpx
@@ -24,6 +26,26 @@ RESEND_URL = "https://api.resend.com/emails"
 
 class EmailError(RuntimeError):
     pass
+
+
+# Every email the site sends is written to `email_log` (kind, recipient, sent/failed) for the Insights tab.
+# main.py installs the recorder when Supabase is configured; tests and scripts run without it.
+# Signature: recorder(kind, recipient, status, provider_id, error). Must never raise into a send.
+_recorder: Optional[Callable[[str, str, str, str, str], None]] = None
+
+
+def set_recorder(fn: Optional[Callable[[str, str, str, str, str], None]]) -> None:
+    global _recorder
+    _recorder = fn
+
+
+async def _record(kind: str, to: str, status: str, provider_id: str = "", error: str = "") -> None:
+    if _recorder is None:
+        return
+    try:
+        await asyncio.to_thread(_recorder, kind, to, status, provider_id, error)
+    except Exception as exc:  # a logging hiccup never affects the email itself
+        log_event(_log, "email log write failed", {"kind": kind, "error": type(exc).__name__}, level=logging.WARNING)
 
 
 def html_to_text(html: str) -> str:
@@ -42,10 +64,26 @@ class EmailResult:
 
 
 async def send_email(
-    *, to: str, subject: str, html: str, kind: str, headers: dict[str, str] | None = None, reply_to: str | None = None
+    *, to: str, subject: str, html: str, kind: str, headers: dict[str, str] | None = None, reply_to: str | None = None,
+    record: bool = True,
 ) -> EmailResult:
     """Send one email. `kind` (otp, purchase, newsletter...) is for logging/analytics.
-    `reply_to` overrides EMAIL_REPLY_TO (the team notification replies straight to the guest)."""
+    `reply_to` overrides EMAIL_REPLY_TO (the team notification replies straight to the guest).
+    `record=False` for callers that already keep their own email_log row (the daily jobs and newsletters)."""
+    try:
+        result = await _send(to=to, subject=subject, html=html, kind=kind, headers=headers, reply_to=reply_to)
+    except Exception as exc:
+        if record:
+            await _record(kind, to, "failed", error=str(exc)[:300])
+        raise
+    if record:
+        await _record(kind, to, "sent", provider_id=result.provider_id)
+    return result
+
+
+async def _send(
+    *, to: str, subject: str, html: str, kind: str, headers: dict[str, str] | None, reply_to: str | None
+) -> EmailResult:
     if settings.email_mode == "mock":
         # Full content is logged on purpose so OTPs can be read from the log while mocked.
         # Use raw logging (not log_event/redact) so the OTP stays visible in mock mode only.

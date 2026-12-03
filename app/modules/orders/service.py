@@ -8,7 +8,8 @@ through is healed by the next call.
 from __future__ import annotations
 
 import logging
-from datetime import date
+from datetime import date, datetime
+from zoneinfo import ZoneInfo
 
 from fastapi.concurrency import run_in_threadpool
 
@@ -25,6 +26,30 @@ _log = logging.getLogger(__name__)
 
 def money(minor: int, currency: str) -> str:
     return f"{currency} {minor / 100:,.2f}"
+
+
+def receipt_number(order_id: str) -> str:
+    """Short, stable number for receipts and support ("ML-1A2B3C4D"), taken from the order id."""
+    return "ML-" + str(order_id).replace("-", "")[:8].upper()
+
+
+def _paid_date(order: dict) -> str:
+    raw = order.get("paid_at")
+    try:
+        when = datetime.fromisoformat(str(raw).replace("Z", "+00:00")) if raw else datetime.now(ZoneInfo("Asia/Singapore"))
+        return when.astimezone(ZoneInfo("Asia/Singapore")).strftime("%d %b %Y")
+    except ValueError:
+        return ""
+
+
+def build_receipt(order: dict, items: list[dict]) -> dict:
+    return {
+        "number": receipt_number(order["id"]),
+        "date": _paid_date(order),
+        "payment_ref": order.get("razorpay_payment_id") or "",
+        "lines": [(i["title"], money(i.get("price_minor", 0), i.get("currency") or order["currency"])) for i in items],
+        "total": money(order["total_minor"], order["currency"]),
+    }
 
 
 def _detail(item: dict) -> str:
@@ -54,7 +79,8 @@ async def send_purchase_confirmation(repo: OrdersRepo, catalog: CatalogRepo, ord
             current = catalog.get(i["item_id"]) or {}
             lines.append({"item_id": i["item_id"], "type": i["type"], "title": i["title"], "subtitle": i.get("subtitle") or "",
                           "pdf_url": _emailed_link(i, current), "detail": _detail(i)})
-        subject, html = purchase_email(order.get("customer_name") or "there", lines, money(order["total_minor"], order["currency"]))
+        subject, html = purchase_email(order.get("customer_name") or "there", lines, money(order["total_minor"], order["currency"]),
+                                       build_receipt(order, items))
         await send_email(to=order["email"], subject=subject, html=html, kind="purchase")
         return True
     except Exception as exc:  # EmailError, catalog/db hiccups: never fail a paid order over an email
@@ -76,7 +102,8 @@ async def fulfil_paid_order(
         return None
     won = await run_in_threadpool(repo.mark_paid, razorpay_order_id, payment_id)
     first = won is not None
-    order = {**order, "status": "paid", **({"paid_at": won.get("paid_at")} if won else {})}
+    order = {**order, "status": "paid", "razorpay_payment_id": order.get("razorpay_payment_id") or payment_id,
+             **({"paid_at": won.get("paid_at")} if won else {})}
     items = await run_in_threadpool(repo.items, order["id"])
     bookings = await run_in_threadpool(repo.ensure_bookings, order, items)
     if first and order["source"] == "cart" and order.get("user_id"):

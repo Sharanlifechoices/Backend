@@ -434,3 +434,12 @@ def test_signing_asks_supabase_for_a_short_lived_url(monkeypatch):
     assert url == "https://proj.supabase.co/storage/v1/object/sign/products/abc/B%201.pdf?token=t&download="
     # an old public link (Cloudinary) is passed through until its file is moved
     assert asyncio.run(dl_storage.signed_file_url("https://res.cloudinary.com/x/b.pdf")) == "https://res.cloudinary.com/x/b.pdf"
+
+
+def test_checkout_records_where_the_buyer_came_from(ctx):
+    fill_cart(ctx, {"item_id": "book-1"})
+    assert ctx.post("/checkout", json={"attribution": {"source": "instagram", "campaign": "numbersayso"}}).status_code == 200
+    order = ctx.repo.orders[0]
+    assert order["channel"] == "instagram" and order["attribution"] == {"source": "instagram", "campaign": "numbersayso"}
+    fill_cart(ctx, {"item_id": "book-1"})
+    assert ctx.post("/checkout").status_code == 200 and "channel" not in ctx.repo.orders[1]

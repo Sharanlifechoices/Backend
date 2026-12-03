@@ -7,6 +7,7 @@ import logging
 from fastapi import APIRouter, Depends, HTTPException, status
 from fastapi.concurrency import run_in_threadpool
 
+from app.core.attribution import attribution_fields
 from app.core.config import settings
 from app.core.email import EmailError, send_email
 from app.core.email_templates import otp_email, welcome_email
@@ -79,11 +80,19 @@ async def signup(
             raise HTTPException(status.HTTP_409_CONFLICT, detail="An account with this email already exists. Please sign in.")
         # Unverified earlier attempt: refresh the pending account and issue a new code.
         await run_in_threadpool(backend.update_pending_user, existing["user_id"], body.password, meta)
+        user_id = existing["user_id"]
     else:
         try:
-            await run_in_threadpool(backend.create_unconfirmed_user, body.email, body.password, meta)
+            user_id = await run_in_threadpool(backend.create_unconfirmed_user, body.email, body.password, meta)
         except be.DuplicateUser:
             raise HTTPException(status.HTTP_409_CONFLICT, detail="An account with this email already exists. Please sign in.")
+
+    fields = attribution_fields(body.attribution)
+    if fields and user_id:
+        try:  # nice to have for the Insights tab; never blocks a sign-up (e.g. before migration 0018)
+            await run_in_threadpool(backend.set_first_attribution, user_id, fields)
+        except Exception as exc:
+            log_event(_log, "signup attribution not saved (ignored)", {"error": type(exc).__name__}, level=logging.WARNING)
 
     await _send_otp(otp, body.email, body.full_name, "signup")
     return {"message": "Verification code sent", "email": body.email, "resend_after": settings.otp_resend_cooldown_seconds}

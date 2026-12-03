@@ -66,6 +66,14 @@ class Settings(BaseSettings):
     razorpay_key_secret: str = Field(default="", validation_alias="RAZORPAY_KEY_SECRET")
     razorpay_webhook_secret: str = Field(default="", validation_alias="RAZORPAY_WEBHOOK_SECRET")
 
+    # Insights tab (all optional; without them the tab shows "not connected yet")
+    # Google Analytics 4: numeric property id + the whole service-account key file (JSON) of a Viewer on that property
+    ga4_property_id: str = Field(default="", validation_alias="GA4_PROPERTY_ID")
+    ga4_service_account_json: str = Field(default="", validation_alias="GA4_SERVICE_ACCOUNT_JSON")
+    # ElevenLabs (Mira's conversations): a read-only API key; the agent id is public (it is in the website code)
+    elevenlabs_api_key: str = Field(default="", validation_alias="ELEVENLABS_API_KEY")
+    elevenlabs_agent_id: str = Field(default="agent_9601m8x7e4j3fvfvvqenm81gg1p0", validation_alias="ELEVENLABS_AGENT_ID")
+
     # Logging
     log_level: str = "INFO"
     log_file: str = "logs/api.log"  # empty string disables the rotating file handler

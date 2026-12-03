@@ -20,7 +20,9 @@ from app.modules.catalog import router as catalog_router
 from app.modules.downloads import router as downloads_router
 from app.modules.enquiries import router as enquiries_router
 from app.modules.gallery import router as gallery_router
+from app.modules.insights import router as insights_router
 from app.modules.jobs import router as jobs_router
+from app.modules.leads import router as leads_router
 from app.modules.orders import router as orders_router
 from app.modules.unsubscribe import router as unsubscribe_router
 
@@ -65,7 +67,16 @@ def create_app() -> FastAPI:
     app.include_router(enquiries_router.public_router)
     app.include_router(admin_router.router)
     app.include_router(enquiries_router.admin_router)
+    app.include_router(leads_router.public_router)
+    app.include_router(leads_router.admin_router)
+    app.include_router(insights_router.router)
     app.include_router(admin_login.router)
+
+    if settings.supabase_url and settings.supabase_service_role_key:
+        from app.core.email import set_recorder
+        from app.modules.jobs.repo import get_email_log
+
+        set_recorder(lambda *a: get_email_log().record(*a))
 
     @app.get("/health")
     async def health() -> dict:

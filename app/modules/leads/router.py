@@ -1,0 +1,119 @@
+"""Contact Us leads: the floating Contact Us form saves the person here, then opens WhatsApp as before.
+
+Public:  POST  /contact-leads                (website form; needs the contact tick box)
+Admin:   GET   /admin/contact-leads          (list, filter by status, search, counts)
+         PATCH /admin/contact-leads/{id}     (status new/replied/customer/closed, private notes)
+"""
+
+from __future__ import annotations
+
+import logging
+from datetime import date, datetime, timezone
+from typing import Literal, Optional
+
+from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi.concurrency import run_in_threadpool
+from pydantic import BaseModel, EmailStr, Field, field_validator
+
+from app.core.admin_auth import AdminIdentity, require_admin
+from app.core.attribution import Attribution, attribution_fields
+from app.core.logging_setup import log_event
+from app.core.rate_limit import check_key, rate_limit
+from app.modules.enquiries.router import MARKETING_CONSENT_TEXT
+from app.modules.leads.repo import STATUSES, LeadsRepo, get_leads_repo
+
+_log = logging.getLogger("leads")
+
+# Shown next to the required tick box on the Contact Us form; stored with each lead.
+CONTACT_LEAD_CONSENT_TEXT = "I agree that My LifeChoices may contact me by email, phone or WhatsApp about my message."
+
+Status = Literal["new", "replied", "customer", "closed"]
+
+public_router = APIRouter(tags=["leads"])
+admin_router = APIRouter(prefix="/admin", tags=["admin"], dependencies=[Depends(require_admin), Depends(rate_limit("admin", 300, 60))])
+
+
+class ContactLead(BaseModel):
+    name: str = Field(min_length=1, max_length=120)
+    email: EmailStr
+    phone: str = Field("", max_length=40)
+    dob: Optional[date] = None
+    contact_consent: bool
+    marketing_consent: bool = False
+    company: str = Field("", max_length=200)  # hidden honeypot field
+    attribution: Optional[Attribution] = None
+
+    @field_validator("name", "phone", mode="before")
+    @classmethod
+    def _strip(cls, v):
+        return v.strip() if isinstance(v, str) else v
+
+    @field_validator("dob", mode="before")
+    @classmethod
+    def _empty_dob(cls, v):
+        return v or None
+
+    @field_validator("dob")
+    @classmethod
+    def _sane_dob(cls, v: Optional[date]) -> Optional[date]:
+        if v and not (date(1900, 1, 1) <= v <= date.today()):
+            raise ValueError("Please check the date of birth")
+        return v
+
+    @field_validator("contact_consent")
+    @classmethod
+    def _must_agree(cls, v: bool) -> bool:
+        if not v:
+            raise ValueError("Please tick the box so we can reply to you")
+        return v
+
+
+class LeadUpdate(BaseModel):
+    status: Optional[Status] = None
+    admin_notes: Optional[str] = Field(None, max_length=5000)
+
+
+@public_router.post("/contact-leads", status_code=201, dependencies=[Depends(rate_limit("contact-lead", 10, 3600))])
+async def submit_lead(body: ContactLead, repo: LeadsRepo = Depends(get_leads_repo)):
+    if body.company:
+        log_event(_log, "contact lead honeypot", {})
+        return {"received": True}
+    check_key(f"contact-lead:email:{body.email.lower()}", 5, 3600)
+    row = {
+        "name": body.name, "email": body.email.lower(), "phone": body.phone, "dob": body.dob.isoformat() if body.dob else None,
+        "form": "contact_us", "contact_consent": True, "marketing_consent": body.marketing_consent,
+        "consent_text": CONTACT_LEAD_CONSENT_TEXT + (" " + MARKETING_CONSENT_TEXT if body.marketing_consent else ""),
+        **attribution_fields(body.attribution),
+    }
+    lead = await run_in_threadpool(repo.create, row)
+    log_event(_log, "contact lead received", {"lead_id": lead["id"], "channel": row.get("channel", "")})
+    return {"received": True, "id": lead["id"]}
+
+
+@admin_router.get("/contact-leads")
+async def list_leads(
+    status_filter: Optional[Status] = Query(None, alias="status"), q: str = "",
+    limit: int = Query(50, ge=1, le=200), offset: int = Query(0, ge=0),
+    repo: LeadsRepo = Depends(get_leads_repo),
+):
+    rows, total = await run_in_threadpool(repo.list, status_filter, q, limit, offset)
+    counts = await run_in_threadpool(repo.counts)
+    return {"leads": rows, "total": total, "counts": counts, "statuses": list(STATUSES)}
+
+
+@admin_router.patch("/contact-leads/{lead_id}")
+async def update_lead(
+    lead_id: str, body: LeadUpdate, who: AdminIdentity = Depends(require_admin), repo: LeadsRepo = Depends(get_leads_repo),
+):
+    changes: dict = {}
+    if body.admin_notes is not None:
+        changes["admin_notes"] = body.admin_notes.strip()
+    if body.status is not None:
+        changes.update(status=body.status, status_changed_at=datetime.now(timezone.utc).isoformat(),
+                       status_changed_by=who.email or "shared-secret")
+    if not changes:
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, detail="Nothing to change")
+    row = await run_in_threadpool(repo.update, lead_id, changes)
+    if not row:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, detail="Lead not found")
+    return row

@@ -26,6 +26,9 @@ See `.env.example`. Required: `SUPABASE_URL`, `SUPABASE_ANON_KEY`, `SUPABASE_SER
 `OTP_SECRET`, `ADMIN_SECRET`, `JOBS_SECRET` (generate with `python -c "import secrets; print(secrets.token_urlsafe(48))"`).
 Payments: `RAZORPAY_KEY_ID`, `RAZORPAY_KEY_SECRET`, `RAZORPAY_WEBHOOK_SECRET`. Email: `EMAIL_MODE=resend`, `RESEND_API_KEY`,
 `RESEND_FROM_EMAIL`. `FRONTEND_URL` / `EXTRA_CORS_ORIGIN` control CORS; `PUBLIC_API_URL` is used in email links.
+Insights tab (optional): `GA4_PROPERTY_ID` + `GA4_SERVICE_ACCOUNT_JSON` (a Viewer service account on the GA4 property,
+Analytics Data API enabled) for visitor numbers; `ELEVENLABS_API_KEY` (read-only) for Mira's conversations
+(`ELEVENLABS_AGENT_ID` defaults to Mira's public agent id). Without them the tab says "not connected yet".
 
 ## API overview
 | Area | Endpoints |
@@ -35,10 +38,18 @@ Payments: `RAZORPAY_KEY_ID`, `RAZORPAY_KEY_SECRET`, `RAZORPAY_WEBHOOK_SECRET`. E
 | Orders | `POST /checkout`, `/checkout/session`, `/checkout/verify`, `/webhooks/razorpay`, `GET /orders`, `GET /availability?date=` |
 | Downloads | `GET /downloads/{order_item_id}?exp=&sig=` (signed, expiring; redirects a paid buyer to a 5-minute storage link) |
 | Retreat enquiries | `POST /retreat-enquiries` (website form: saves, thanks the guest, emails `RETREAT_NOTIFY_EMAILS`); admin `GET/POST /admin/retreat-enquiries`, `GET/PATCH /admin/retreat-enquiries/{id}` (status new/replied/booked/closed, notes; POST logs WhatsApp/email/phone enquiries, later Mira/Make) |
+| Contact Us leads | `POST /contact-leads` (floating Contact Us form: saves name, email, date of birth with consent, then the site opens WhatsApp); admin `GET /admin/contact-leads`, `PATCH /admin/contact-leads/{id}` |
+| Insights | admin `GET /admin/insights?days=7\|30\|90\|365`: totals only (contacts, sources, funnel, completeness, sales, birthdays, karmic numbers, emails, follow-ups, plus GA4 and Mira when connected) |
 | Public | `GET /gallery`, `GET/POST /unsubscribe?token=`, `PUT /me/subscription` |
 | Admin sign-in | `GET /admin-login/status`, `POST /admin-login/start` (email + password, emails a code), `POST /admin-login/verify` (code -> admin token) |
 | Admin (`X-Admin-Token`) | `/admin/me`, `/admin/retreat-enquiries`, `/admin/team` (owners add/remove admins),  `/admin/orders`, `/users` (+ password, delete), `/bookings`, `/availability`, `/gallery`, `/newsletters`, `/newsletter/audience` |
 | Jobs (`X-Jobs-Secret`) | `POST /jobs/daily` (birthdays, 7-day follow-up, stale-signup cleanup, resumes interrupted newsletters) |
+
+Lead sources: sign-up, retreat enquiry, Contact Us and checkout accept an optional `attribution` object (first visit's
+utm tags, referrer host, landing path; nothing personal). It is stored as `channel` + `attribution` (migration 0018);
+before that migration runs the rows are saved without it. Every email the site sends is written to `email_log`
+(the daily jobs and newsletters keep their own rows). The order email ends with a receipt (number `ML-xxxxxxxx`,
+date, Razorpay payment reference, each item, total).
 
 Payments: the server computes the price and creates the Razorpay order; `/checkout/verify` checks the signature and the
 webhook is a safety net. Both go through one idempotent routine, so replays never double-book or double-email.

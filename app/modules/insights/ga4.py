@@ -1,0 +1,115 @@
+"""Google Analytics 4 numbers for the Insights tab (read-only).
+
+Setup (one time, by the owner): a Google Cloud service account with the "Google Analytics Data API"
+enabled, added as a Viewer on the GA4 property. Then on Render set GA4_PROPERTY_ID (the numeric
+property id, not the G-... measurement id) and GA4_SERVICE_ACCOUNT_JSON (the whole key file).
+Without them the tab simply says "not connected yet".
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+import time
+from datetime import date, datetime, timedelta, timezone
+from typing import Optional
+
+import httpx
+import jwt
+
+from app.core.config import settings
+from app.core.logging_setup import log_event
+
+_log = logging.getLogger("insights.ga4")
+TOKEN_URL = "https://oauth2.googleapis.com/token"
+SCOPE = "https://www.googleapis.com/auth/analytics.readonly"
+API = "https://analyticsdata.googleapis.com/v1beta/properties/{pid}:runReport"
+EVENTS = ("whatsapp_click", "email_click", "generate_lead", "sign_up", "newsletter_signup", "add_to_cart", "begin_checkout", "purchase")
+CACHE_SECONDS = 1800
+
+_cache: dict[int, tuple[float, dict]] = {}
+_token: tuple[float, str] = (0.0, "")
+
+
+def configured() -> bool:
+    return bool(settings.ga4_property_id and settings.ga4_service_account_json)
+
+
+async def _access_token(client: httpx.AsyncClient) -> str:
+    global _token
+    if _token[1] and _token[0] > time.time() + 60:
+        return _token[1]
+    key = json.loads(settings.ga4_service_account_json)
+    now = int(time.time())
+    assertion = jwt.encode(
+        {"iss": key["client_email"], "scope": SCOPE, "aud": TOKEN_URL, "iat": now, "exp": now + 3600},
+        key["private_key"], algorithm="RS256",
+    )
+    resp = await client.post(TOKEN_URL, data={"grant_type": "urn:ietf:params:oauth:grant-type:jwt-bearer", "assertion": assertion})
+    resp.raise_for_status()
+    body = resp.json()
+    _token = (time.time() + int(body.get("expires_in", 3600)), body["access_token"])
+    return _token[1]
+
+
+async def _report(client: httpx.AsyncClient, token: str, body: dict) -> list[dict]:
+    resp = await client.post(API.format(pid=settings.ga4_property_id), json=body, headers={"Authorization": f"Bearer {token}"})
+    if resp.status_code >= 400:
+        raise RuntimeError(f"GA4 {resp.status_code}: {resp.text[:200]}")
+    rows = resp.json().get("rows") or []
+    return [{"d": [v.get("value", "") for v in r.get("dimensionValues", [])], "m": [v.get("value", "0") for v in r.get("metricValues", [])]} for r in rows]
+
+
+def channel_label(ga_channel: str) -> str:
+    c = ga_channel.lower()
+    if "social" in c:
+        return "social"
+    if "search" in c:
+        return "search"
+    if "direct" in c:
+        return "direct"
+    if "email" in c:
+        return "email"
+    if "referral" in c:
+        return "referral"
+    if "video" in c:
+        return "video"
+    return "other"
+
+
+async def fetch(days: int) -> dict:
+    """{configured, visitors, sessions, daily, channels, sources, events} or {configured, error}."""
+    if not configured():
+        return {"configured": False}
+    hit = _cache.get(days)
+    if hit and hit[0] > time.time():
+        return hit[1]
+    start = f"{days}daysAgo"
+    try:
+        async with httpx.AsyncClient(timeout=20.0) as client:
+            token = await _access_token(client)
+            rng = [{"startDate": start, "endDate": "today"}]
+            totals = await _report(client, token, {"dateRanges": rng, "metrics": [{"name": "activeUsers"}, {"name": "sessions"}, {"name": "newUsers"}]})
+            daily = await _report(client, token, {"dateRanges": rng, "dimensions": [{"name": "date"}], "metrics": [{"name": "activeUsers"}],
+                                                  "orderBys": [{"dimension": {"dimensionName": "date"}}]})
+            channels = await _report(client, token, {"dateRanges": rng, "dimensions": [{"name": "sessionDefaultChannelGroup"}],
+                                                     "metrics": [{"name": "sessions"}, {"name": "activeUsers"}]})
+            sources = await _report(client, token, {"dateRanges": rng, "dimensions": [{"name": "sessionSource"}],
+                                                    "metrics": [{"name": "sessions"}], "limit": 10,
+                                                    "orderBys": [{"metric": {"metricName": "sessions"}, "desc": True}]})
+            events = await _report(client, token, {"dateRanges": rng, "dimensions": [{"name": "eventName"}], "metrics": [{"name": "eventCount"}],
+                                                   "dimensionFilter": {"filter": {"fieldName": "eventName", "inListFilter": {"values": list(EVENTS)}}}})
+    except Exception as exc:
+        log_event(_log, "ga4 report failed", {"error": str(exc)[:200]}, level=logging.WARNING)
+        return {"configured": True, "error": "Google Analytics did not answer. Check the property id and that the service account is a Viewer."}
+    t = totals[0]["m"] if totals else ["0", "0", "0"]
+    out = {
+        "configured": True,
+        "visitors": int(t[0]), "sessions": int(t[1]), "new_visitors": int(t[2]),
+        "daily": [{"date": f"{r['d'][0][:4]}-{r['d'][0][4:6]}-{r['d'][0][6:]}", "visitors": int(r["m"][0])} for r in daily],
+        "channels": sorted(({"channel": r["d"][0], "sessions": int(r["m"][0]), "visitors": int(r["m"][1])} for r in channels), key=lambda r: -r["sessions"]),
+        "sources": [{"source": r["d"][0], "sessions": int(r["m"][0])} for r in sources],
+        "events": {e: 0 for e in EVENTS} | {r["d"][0]: int(r["m"][0]) for r in events},
+    }
+    _cache[days] = (time.time() + CACHE_SECONDS, out)
+    return out
