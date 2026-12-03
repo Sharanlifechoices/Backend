@@ -27,6 +27,8 @@ from app.core.logging_setup import (
 _log = logging.getLogger("http")
 _BODY_CAP = 16_384
 _SKIP_PATHS = {"/health"}
+# Bodies here carry other people's private messages and phone numbers: log only sizes, never content.
+_NO_BODY_PATHS = {"/webhooks/telnyx"}
 
 
 class RequestLoggingMiddleware:
@@ -58,7 +60,7 @@ class RequestLoggingMiddleware:
             if message["type"] == "http.request":
                 body = message.get("body", b"")
                 req_size += len(body)
-                if sum(len(c) for c in req_chunks) < _BODY_CAP:
+                if scope["path"] not in _NO_BODY_PATHS and sum(len(c) for c in req_chunks) < _BODY_CAP:
                     req_chunks.append(body)
             return message
 

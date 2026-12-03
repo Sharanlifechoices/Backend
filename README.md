@@ -28,7 +28,11 @@ Payments: `RAZORPAY_KEY_ID`, `RAZORPAY_KEY_SECRET`, `RAZORPAY_WEBHOOK_SECRET`. E
 `RESEND_FROM_EMAIL`. `FRONTEND_URL` / `EXTRA_CORS_ORIGIN` control CORS; `PUBLIC_API_URL` is used in email links.
 Insights tab (optional): `GA4_PROPERTY_ID` + `GA4_SERVICE_ACCOUNT_JSON` (a Viewer service account on the GA4 property,
 Analytics Data API enabled) for visitor numbers; `ELEVENLABS_API_KEY` (read-only) for Mira's conversations
-(`ELEVENLABS_AGENT_ID` defaults to Mira's public agent id). Without them the tab says "not connected yet".
+(`ELEVENLABS_AGENT_ID` defaults to Mira's public agent id); `TELNYX_PUBLIC_KEY` for WhatsApp chats (Telnyx
+coexistence with the WhatsApp Business app; webhook `POST /webhooks/telnyx`, migration 0019). WhatsApp keeps no
+message text and no phone numbers: each contact is a keyed hash (`WHATSAPP_HASH_KEY`, else `OTP_SECRET`; changing
+it restarts the "new contacts" count), and that webhook's bodies are never logged. Without these keys the tab says
+"not connected yet".
 
 ## API overview
 | Area | Endpoints |
