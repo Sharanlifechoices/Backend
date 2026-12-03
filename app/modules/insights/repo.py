@@ -79,6 +79,33 @@ class InsightsRepo:
     def email_log(self, since: datetime) -> list[dict]:
         return self._all(lambda: self._db.table("email_log").select("kind, status, dedupe_key, created_at").gte("created_at", _iso(since)).order("created_at"))
 
+    # -- WhatsApp (migration 0019) ------------------------------------------------------------
+    def whatsapp_events(self, since: datetime) -> Optional[list[dict]]:
+        """None when the tables do not exist yet (migration 0019 not run)."""
+        try:
+            return self._all(lambda: self._db.table("whatsapp_events").select("occurred_at, direction, origin, contact")
+                             .gte("occurred_at", _iso(since)).order("occurred_at"))
+        except APIError:
+            return None
+
+    def whatsapp_new_contacts(self, since: datetime) -> list[dict]:
+        try:
+            return self._all(lambda: self._db.table("whatsapp_contacts").select("contact, first_seen")
+                             .gte("first_seen", _iso(since)).order("first_seen"))
+        except APIError:
+            return []
+
+    def known_phones(self) -> list[str]:
+        """Phone numbers of accounts, enquiries and Contact Us leads, only to recognise customers on WhatsApp
+        (they are hashed straight away and never leave the back office)."""
+        out = [p.get("phone") or "" for p in self._all(lambda: self._db.table("profiles").select("phone").neq("phone", "").order("user_id"))]
+        out += [r.get("phone") or "" for r in self._all(lambda: self._db.table("retreat_enquiries").select("phone").neq("phone", "").order("id"))]
+        try:
+            out += [r.get("phone") or "" for r in self._all(lambda: self._db.table("contact_leads").select("phone").neq("phone", "").order("id"))]
+        except APIError:
+            pass
+        return [p for p in out if p]
+
     def newsletters(self, since: datetime) -> list[dict]:
         return self._db.table("newsletters").select("id, status, sent_count, failed_count, started_at").gte("started_at", _iso(since)).execute().data
 

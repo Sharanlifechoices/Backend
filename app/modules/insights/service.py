@@ -277,3 +277,60 @@ def summarise(
         "enquiries": {"by_status": {s: status_counts.get(s, 0) for s in ("new", "replied", "booked", "closed")}, "waiting_24h": waiting},
         "contact_leads": {"by_status": {s: lead_status.get(s, 0) for s in ("new", "replied", "customer", "closed")}},
     }
+
+
+def summarise_whatsapp(*, days: int, now: datetime, events: list[dict], new_contacts: list[dict], known: set[str]) -> dict:
+    """WhatsApp totals: messages, people, new contacts, customers among them and how fast they got an answer.
+    `events` must cover two periods (for the comparison). No text or numbers are involved, only hashed contacts."""
+    until, since = now, now - timedelta(days=days)
+    prev = since - timedelta(days=days)
+    kind = bucket_kind(days)
+    ev = [dict(e, _t=parse_ts(e.get("occurred_at"))) for e in events]
+    ev = [e for e in ev if e["_t"]]
+    cur = [e for e in ev if since <= e["_t"] < until]
+    before = [e for e in ev if prev <= e["_t"] < since]
+    inbound = [e for e in cur if e.get("direction") == "in"]
+    people = {e["contact"] for e in inbound}
+
+    series = {b: {"in": 0, "out": 0} for b in buckets(since, until, kind)}
+    for e in cur:
+        b = bucket_start(e["_t"], kind)
+        if b in series:
+            series[b]["in" if e.get("direction") == "in" else "out"] += 1
+
+    # Reply times: a customer message that starts a wait (their first, or first after our last reply)
+    # is answered by our next outgoing message to them.
+    waits, last_dir, waiting_since = [], {}, {}
+    for e in sorted(ev, key=lambda x: x["_t"]):
+        c = e["contact"]
+        if e.get("direction") == "in":
+            if last_dir.get(c) != "in":
+                waiting_since[c] = e["_t"]
+        elif c in waiting_since:
+            start = waiting_since.pop(c)
+            if since <= start < until:
+                waits.append((e["_t"] - start).total_seconds() / 60)
+        last_dir[c] = e.get("direction")
+    open_waits = [t for t in waiting_since.values() if since <= t < until]
+    started = len(waits) + len(open_waits)
+    within_24h = sum(1 for m in waits if m <= 24 * 60)
+    waits.sort()
+    median = round(waits[len(waits) // 2], 1) if waits else None
+    unanswered_24h = sum(1 for t in open_waits if t < now - timedelta(hours=24))
+
+    msgs_in_prev = sum(1 for e in before if e.get("direction") == "in")
+    return {
+        "configured": True,
+        "messages_in": len(inbound),
+        "messages_in_previous": msgs_in_prev,
+        "change_pct": _pct_change(len(inbound), msgs_in_prev),
+        "messages_out": sum(1 for e in cur if e.get("direction") == "out"),
+        "from_phone": sum(1 for e in cur if e.get("origin") == "phone_app"),
+        "people": len(people),
+        "customers": len(people & known),
+        "new_contacts": len(in_range(new_contacts, since, until, "first_seen")),
+        "answered_24h_pct": round(within_24h / started * 100) if started else None,
+        "median_reply_minutes": median,
+        "waiting_over_24h": unanswered_24h,
+        "series": [{"start": b.isoformat(), "label": bucket_label(b, kind), **v} for b, v in series.items()],
+    }

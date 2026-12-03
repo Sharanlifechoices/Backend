@@ -73,6 +73,10 @@ class Settings(BaseSettings):
     # ElevenLabs (Mira's conversations): a read-only API key; the agent id is public (it is in the website code)
     elevenlabs_api_key: str = Field(default="", validation_alias="ELEVENLABS_API_KEY")
     elevenlabs_agent_id: str = Field(default="agent_9601m8x7e4j3fvfvvqenm81gg1p0", validation_alias="ELEVENLABS_AGENT_ID")
+    # WhatsApp chats via Telnyx (coexistence with the WhatsApp Business app). The public key verifies
+    # Telnyx's webhook signatures (Mission Control Portal > Keys & Credentials > Public Key).
+    telnyx_public_key: str = Field(default="", validation_alias="TELNYX_PUBLIC_KEY")
+    whatsapp_hash_key: str = Field(default="", validation_alias="WHATSAPP_HASH_KEY")  # optional; OTP_SECRET is used if empty
 
     # Logging
     log_level: str = "INFO"

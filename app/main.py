@@ -25,6 +25,7 @@ from app.modules.jobs import router as jobs_router
 from app.modules.leads import router as leads_router
 from app.modules.orders import router as orders_router
 from app.modules.unsubscribe import router as unsubscribe_router
+from app.modules.whatsapp import router as whatsapp_router
 
 _log = logging.getLogger(__name__)
 
@@ -71,6 +72,7 @@ def create_app() -> FastAPI:
     app.include_router(leads_router.admin_router)
     app.include_router(insights_router.router)
     app.include_router(admin_login.router)
+    app.include_router(whatsapp_router.router)
 
     if settings.supabase_url and settings.supabase_service_role_key:
         from app.core.email import set_recorder

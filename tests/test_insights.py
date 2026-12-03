@@ -120,6 +120,9 @@ class FakeInsightsRepo:
     def orders(self, since): return self.r["orders"]
     def email_log(self, since): return self.r["email_log"]
     def newsletters(self, since): return []
+    def whatsapp_events(self, since): return []
+    def whatsapp_new_contacts(self, since): return []
+    def known_phones(self): return ["+65 1111 2222"]
 
 
 @pytest.fixture
@@ -138,10 +141,11 @@ def test_insights_need_admin_sign_in(admin):
 def test_insights_return_totals_and_no_personal_details(admin, monkeypatch):
     monkeypatch.setattr(settings, "ga4_property_id", "")
     monkeypatch.setattr(settings, "elevenlabs_api_key", "")
+    monkeypatch.setattr(settings, "telnyx_public_key", "")
     r = admin.get("/admin/insights?days=90", headers=H)
     assert r.status_code == 200
     body = r.json()
-    assert body["ga4"] == {"configured": False} and body["mira"] == {"configured": False}
+    assert body["ga4"] == {"configured": False} and body["mira"] == {"configured": False} and body["whatsapp"] == {"configured": False}
     assert body["setup"] == {"lead_sources": True, "contact_leads": True, "ga4": False, "mira": False, "whatsapp": False}
     for secret in ("secret-person", "1990-05-14", "+65 1"):
         assert secret not in r.text
