@@ -60,7 +60,7 @@ class InsightsRepo:
 
     def contact_leads(self, since: Optional[datetime] = None) -> list[dict]:
         def build():
-            q = self._db.table("contact_leads").select("id, created_at, status, dob, channel")
+            q = self._db.table("contact_leads").select("id, created_at, status, dob, channel, form")
             return (q.gte("created_at", _iso(since)) if since else q).order("created_at")
         try:
             return self._all(build)

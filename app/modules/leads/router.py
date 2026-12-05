@@ -1,4 +1,6 @@
 """Contact Us leads: the floating Contact Us form saves the person here, then opens WhatsApp as before.
+The NumberSaySo Guide app (free reading, /free-reading on the website) saves people here too, with form
+"numbersayso_app" and a short readable note of what they did (reading type, number, deeper-reading slot).
 
 Public:  POST  /contact-leads                (website form; needs the contact tick box)
 Admin:   GET   /admin/contact-leads          (list, filter by status, search, counts)
@@ -26,11 +28,48 @@ _log = logging.getLogger("leads")
 
 # Shown next to the required tick box on the Contact Us form; stored with each lead.
 CONTACT_LEAD_CONSENT_TEXT = "I agree that My LifeChoices may contact me by email, phone or WhatsApp about my message."
+# Shown next to the required tick box in the NumberSaySo Guide app (Frontend tools/build_numbersayso.py).
+NUMBERSAYSO_CONSENT_TEXT = ("I agree to share these details with SharanJi Baba, and that My LifeChoices may contact me "
+                            "by email, phone or WhatsApp about my reading.")
+CONSENT_BY_FORM = {"contact_us": CONTACT_LEAD_CONSENT_TEXT, "numbersayso_app": NUMBERSAYSO_CONSENT_TEXT}
+APP_ACTIONS = {"pdf": "downloaded the summary PDF", "whatsapp": "sent the reading on WhatsApp",
+               "deep_reading": "asked for a deeper reading"}
 
 Status = Literal["new", "replied", "customer", "closed"]
 
 public_router = APIRouter(tags=["leads"])
 admin_router = APIRouter(prefix="/admin", tags=["admin"], dependencies=[Depends(require_admin), Depends(rate_limit("admin", 300, 60))])
+
+
+class AppDetails(BaseModel):
+    """What the person did in the NumberSaySo Guide app. Short, plain values only."""
+    action: Literal["pdf", "whatsapp", "deep_reading"] = "pdf"
+    mode: Literal["quick", "deep"] = "quick"
+    number: Optional[int] = Field(None, ge=1, le=9)
+    country: str = Field("", max_length=60)
+    birth_time: str = Field("", max_length=10)
+    birth_place: str = Field("", max_length=120)
+    preferred_slot: str = Field("", max_length=80)
+
+    @field_validator("country", "birth_time", "birth_place", "preferred_slot", mode="before")
+    @classmethod
+    def _strip(cls, v):
+        return " ".join(v.split()) if isinstance(v, str) else v
+
+    def note(self) -> str:
+        parts = [f"From the NumberSaySo app: {'5-minute deeper' if self.mode == 'deep' else 'quick'} reading"]
+        if self.number:
+            parts.append(f"number {self.number}")
+        parts.append(APP_ACTIONS[self.action])
+        if self.preferred_slot:
+            parts.append(f"preferred slot {self.preferred_slot}")
+        if self.country:
+            parts.append(f"country {self.country}")
+        if self.birth_time:
+            parts.append(f"born at {self.birth_time}")
+        if self.birth_place:
+            parts.append(f"in {self.birth_place}")
+        return ", ".join(parts) + "."
 
 
 class ContactLead(BaseModel):
@@ -41,6 +80,8 @@ class ContactLead(BaseModel):
     contact_consent: bool
     marketing_consent: bool = False
     company: str = Field("", max_length=200)  # hidden honeypot field
+    form: Literal["contact_us", "numbersayso_app"] = "contact_us"
+    details: Optional[AppDetails] = None  # NumberSaySo app only
     attribution: Optional[Attribution] = None
 
     @field_validator("name", "phone", mode="before")
@@ -81,12 +122,14 @@ async def submit_lead(body: ContactLead, repo: LeadsRepo = Depends(get_leads_rep
     check_key(f"contact-lead:email:{body.email.lower()}", 5, 3600)
     row = {
         "name": body.name, "email": body.email.lower(), "phone": body.phone, "dob": body.dob.isoformat() if body.dob else None,
-        "form": "contact_us", "contact_consent": True, "marketing_consent": body.marketing_consent,
-        "consent_text": CONTACT_LEAD_CONSENT_TEXT + (" " + MARKETING_CONSENT_TEXT if body.marketing_consent else ""),
+        "form": body.form, "contact_consent": True, "marketing_consent": body.marketing_consent,
+        "consent_text": CONSENT_BY_FORM[body.form] + (" " + MARKETING_CONSENT_TEXT if body.marketing_consent else ""),
         **attribution_fields(body.attribution),
     }
+    if body.form == "numbersayso_app":
+        row["admin_notes"] = (body.details or AppDetails()).note()
     lead = await run_in_threadpool(repo.create, row)
-    log_event(_log, "contact lead received", {"lead_id": lead["id"], "channel": row.get("channel", "")})
+    log_event(_log, "contact lead received", {"lead_id": lead["id"], "form": body.form, "channel": row.get("channel", "")})
     return {"received": True, "id": lead["id"]}
 
 

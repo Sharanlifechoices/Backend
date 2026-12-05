@@ -62,7 +62,7 @@ def rows():
     enquiries = [{"id": "e1", "created_at": ago(1, 1), "status": "new", "source": "website", "channel": "google"},
                  {"id": "e2", "created_at": ago(3), "status": "replied", "source": "whatsapp", "channel": ""}]
     status = enquiries + [{"status": "new", "created_at": ago(0, 2)}]
-    leads = [{"id": "l1", "created_at": ago(4), "status": "new", "dob": "2000-01-01", "channel": "facebook"}]
+    leads = [{"id": "l1", "created_at": ago(4), "status": "new", "dob": "2000-01-01", "channel": "facebook", "form": "numbersayso_app"}]
     orders = [
         {"id": "o1", "email": "x", "status": "paid", "total_minor": 2775, "currency": "SGD", "created_at": ago(5), "paid_at": ago(5), "channel": "instagram",
          "order_items": [{"item_id": "book-3", "type": "book", "price_minor": 2775}]},
@@ -81,6 +81,7 @@ def test_summary_counts_this_period_and_the_one_before():
     k = out["kpis"]
     assert k["signups"] == {"value": 2, "previous": 1, "change_pct": 100.0}
     assert k["retreat_enquiries"]["value"] == 2 and k["contact_leads"]["value"] == 1
+    assert k["free_reading_leads"]["value"] == 1 and k["free_reading_leads"]["previous"] == 0
     assert k["new_contacts"]["value"] == 5 and k["paid_orders"] == {"value": 1, "previous": 1, "change_pct": 0.0}
     assert out["revenue"] == [{"currency": "SGD", "minor": 2775, "previous_minor": 1575}]
     assert out["period"]["bucket"] == "day" and sum(b["signups"] for b in out["contacts_series"]) == 2
@@ -229,6 +230,25 @@ def test_contact_lead_needs_the_tick_box_and_ignores_bots(leads):
     assert leads.repo.rows == []
     assert leads.post("/contact-leads", json={**LEAD, "dob": "2999-01-01"}).status_code == 422
     assert leads.post("/contact-leads", json={**LEAD, "dob": ""}).status_code == 201
+
+
+def test_numbersayso_app_lead_keeps_its_own_consent_and_a_readable_note(leads):
+    app_lead = {**LEAD, "phone": "+65 9123 4567", "form": "numbersayso_app", "marketing_consent": True,
+                "details": {"action": "deep_reading", "mode": "deep", "number": 7, "country": "Singapore",
+                            "birth_time": "06:30", "birth_place": " Ipoh,  Malaysia ", "preferred_slot": "2026-12-10 2:00 pm (Singapore time)"}}
+    assert leads.post("/contact-leads", json=app_lead).status_code == 201
+    row = leads.repo.rows[0]
+    assert row["form"] == "numbersayso_app" and row["phone"] == "+65 9123 4567"
+    assert row["consent_text"].startswith("I agree to share these details with SharanJi Baba") and "news" in row["consent_text"]
+    assert row["admin_notes"] == ("From the NumberSaySo app: 5-minute deeper reading, number 7, asked for a deeper reading, "
+                                  "preferred slot 2026-12-10 2:00 pm (Singapore time), country Singapore, born at 06:30, in Ipoh, Malaysia.")
+    # Contact Us leads are unchanged: their own form and wording, no note.
+    assert leads.post("/contact-leads", json={**LEAD, "email": "b@example.com"}).status_code == 201
+    other = leads.repo.rows[1]
+    assert other["form"] == "contact_us" and "admin_notes" not in other and "about my message" in other["consent_text"]
+    # Unknown forms and silly numbers are refused.
+    assert leads.post("/contact-leads", json={**LEAD, "form": "other"}).status_code == 422
+    assert leads.post("/contact-leads", json={**app_lead, "details": {"number": 12}}).status_code == 422
 
 
 def test_admin_lists_and_updates_contact_leads(leads):
