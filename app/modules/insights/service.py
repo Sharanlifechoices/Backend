@@ -252,6 +252,8 @@ def summarise(
         "signups": {"value": len(p_now), "previous": len(p_prev)},
         "retreat_enquiries": {"value": len(e_now), "previous": len(e_prev)},
         "contact_leads": {"value": len(l_now), "previous": len(l_prev)},
+        "free_reading_leads": {"value": sum(1 for l in l_now if l.get("form") == "numbersayso_app"),
+                               "previous": sum(1 for l in l_prev if l.get("form") == "numbersayso_app")},
         "paid_orders": {"value": len(paid_now), "previous": len(paid_prev)},
         "emails": {"sent": sent_now, "failed": failed_now,
                    "previous_sent": sum(1 for r in emails_prev if r.get("status") == "sent")},

@@ -24,7 +24,7 @@ _log = logging.getLogger("insights.ga4")
 TOKEN_URL = "https://oauth2.googleapis.com/token"
 SCOPE = "https://www.googleapis.com/auth/analytics.readonly"
 API = "https://analyticsdata.googleapis.com/v1beta/properties/{pid}:runReport"
-EVENTS = ("whatsapp_click", "email_click", "generate_lead", "sign_up", "newsletter_signup", "add_to_cart", "begin_checkout", "purchase")
+EVENTS = ("numbersayso_reading", "whatsapp_click", "email_click", "generate_lead", "sign_up", "newsletter_signup", "add_to_cart", "begin_checkout", "purchase")
 CACHE_SECONDS = 1800
 
 _cache: dict[int, tuple[float, dict]] = {}
