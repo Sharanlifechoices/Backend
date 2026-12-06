@@ -42,7 +42,7 @@ it restarts the "new contacts" count), and that webhook's bodies are never logge
 | Orders | `POST /checkout`, `/checkout/session`, `/checkout/verify`, `/webhooks/razorpay`, `GET /orders`, `GET /availability?date=` |
 | Downloads | `GET /downloads/{order_item_id}?exp=&sig=` (signed, expiring; redirects a paid buyer to a 5-minute storage link) |
 | Retreat enquiries | `POST /retreat-enquiries` (website form: saves, thanks the guest, emails `RETREAT_NOTIFY_EMAILS`); admin `GET/POST /admin/retreat-enquiries`, `GET/PATCH /admin/retreat-enquiries/{id}` (status new/replied/booked/closed, notes; POST logs WhatsApp/email/phone enquiries, later Mira/Make) |
-| Contact Us leads | `POST /contact-leads` (floating Contact Us form: saves name, email, date of birth with consent, then the site opens WhatsApp); admin `GET /admin/contact-leads`, `PATCH /admin/contact-leads/{id}` |
+| Contact Us leads | `POST /contact-leads` (floating Contact Us form: saves name, email, date of birth with consent, then the site opens WhatsApp; Contact Us ones email `RETREAT_NOTIFY_EMAILS`, free reading app ones do not); admin `GET /admin/contact-leads`, `PATCH /admin/contact-leads/{id}` |
 | Insights | admin `GET /admin/insights?days=7\|30\|90\|365`: totals only (contacts, sources, funnel, completeness, sales, birthdays, karmic numbers, emails, follow-ups, plus GA4 and Mira when connected) |
 | Public | `GET /gallery`, `GET/POST /unsubscribe?token=`, `PUT /me/subscription` |
 | Admin sign-in | `GET /admin-login/status`, `POST /admin-login/start` (email + password, emails a code), `POST /admin-login/verify` (code -> admin token) |

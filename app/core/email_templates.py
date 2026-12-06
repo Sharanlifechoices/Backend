@@ -399,3 +399,26 @@ def retreat_notify_email(e: dict, admin_url: str) -> tuple[str, str]:
         + _button("Open Enquiries in the admin panel", admin_url)
     )
     return f"New retreat enquiry: {e.get('name', '')}", _layout("New retreat enquiry", body, support=False)
+
+
+# ---- Contact Us leads ---------------------------------------------------------------------
+def contact_lead_notify_email(lead: dict, admin_url: str) -> tuple[str, str]:
+    """Tells the team someone used the Contact Us form. Reply goes straight to them (reply_to).
+    Date of birth is left out on purpose: the admin panel has it."""
+    rows = [("Name", lead.get("name")), ("Email", lead.get("email")), ("Phone / WhatsApp", lead.get("phone")),
+            ("Came from", lead.get("channel"))]
+    cells = "".join(
+        f'<tr><td style="padding:4px 12px 4px 0;color:#8a87a6;vertical-align:top;white-space:nowrap">{escape(k)}: </td>'
+        f'<td style="padding:4px 0">{escape(v)}</td></tr>'
+        for k, v in rows if v
+    )
+    news = "Yes" if lead.get("marketing_consent") else "No"
+    body = (
+        "<p>Someone used the Contact Us button on the website. They were then sent to WhatsApp, "
+        "so their message may also be waiting there.</p>"
+        f'<table cellpadding="0" cellspacing="0" style="font-size:14px;margin:12px 0">{cells}</table>'
+        + f'<p style="font-size:13px;color:#8a87a6">Agreed to be contacted: Yes. Wants news emails: {news}.</p>'
+        + "<p>Reply to this email to write to them directly, then mark the lead as Replied in the admin panel.</p>"
+        + _button("Open Contact Us leads in the admin panel", admin_url)
+    )
+    return f"New Contact Us message: {lead.get('name', '')}", _layout("New Contact Us message", body, support=False)

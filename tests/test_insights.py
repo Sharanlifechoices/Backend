@@ -15,6 +15,7 @@ from app.main import app
 from app.modules.insights import ga4, mira
 from app.modules.insights.repo import get_insights_repo
 from app.modules.insights.service import karmic, summarise
+from app.modules.leads import router as leads_router
 from app.modules.leads.repo import get_leads_repo
 from app.modules.orders.service import build_receipt, receipt_number
 
@@ -203,10 +204,16 @@ class FakeLeadsRepo:
 def leads(monkeypatch):
     rate_limit.reset_all()
     monkeypatch.setattr(settings, "admin_secret", SECRET)
-    repo = FakeLeadsRepo()
+    monkeypatch.setattr(settings, "retreat_notify_emails", "team@example.com, sharan@example.com")
+    repo, sent = FakeLeadsRepo(), []
+
+    async def fake_send(**kw):
+        sent.append(kw)
+
+    monkeypatch.setattr(leads_router, "send_email", fake_send)
     app.dependency_overrides[get_leads_repo] = lambda: repo
     client = TestClient(app)
-    client.repo = repo
+    client.repo, client.sent = repo, sent
     yield client
     app.dependency_overrides.pop(get_leads_repo, None)
 
@@ -288,3 +295,24 @@ def test_order_email_carries_a_receipt():
     _, html = purchase_email("Asha", [{"type": "service", "title": "Numerology Session"}], "SGD 123.75", receipt)
     for text in ("Your receipt", "ML-1A2B3C4D", "03 Dec 2026", "pay_ABC123", "SGD 27.75", "SGD 96.00", "SGD 123.75"):
         assert text in html
+
+
+def test_contact_us_lead_emails_the_team_but_app_leads_do_not(leads):
+    assert leads.post("/contact-leads", json={**LEAD, "phone": "+65 9123 4567"}).status_code == 201
+    assert [(m["kind"], m["to"]) for m in leads.sent] == [("contact-lead-notify", "team@example.com"),
+                                                          ("contact-lead-notify", "sharan@example.com")]
+    mail = leads.sent[0]
+    assert mail["reply_to"] == "asha@example.com" and "Asha" in mail["subject"]
+    assert "+65 9123 4567" in mail["html"] and "1990" not in mail["html"] and "tab=leads" in mail["html"]
+    leads.sent.clear()
+    assert leads.post("/contact-leads", json={**LEAD, "form": "numbersayso_app"}).status_code == 201
+    assert leads.sent == []
+
+
+def test_contact_lead_is_saved_even_if_the_email_fails(leads, monkeypatch):
+    async def broken(**kw):
+        raise RuntimeError("resend down")
+
+    monkeypatch.setattr(leads_router, "send_email", broken)
+    assert leads.post("/contact-leads", json=LEAD).status_code == 201
+    assert len(leads.repo.rows) == 1
