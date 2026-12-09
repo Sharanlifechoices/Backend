@@ -25,6 +25,8 @@ EMAIL_LABELS = {
     "otp-signup": "Sign-up codes",
     "otp-reset": "Password reset codes",
     "otp-admin": "Admin sign-in codes",
+    "grekz-book": "Grekz Book (free reading follow-up)",
+    "grekz-report": "Grekz Monday report",
 }
 
 # enquiry sources recorded by hand → the same channel labels as the website's first-visit tracking
