@@ -33,6 +33,15 @@ coexistence with the WhatsApp Business app; webhook `POST /webhooks/telnyx`, mig
 message text and no phone numbers: each contact is a keyed hash (`WHATSAPP_HASH_KEY`, else `OTP_SECRET`; changing
 it restarts the "new contacts" count), and that webhook's bodies are never logged. Without these keys the tab says
 "not connected yet".
+Mira on WhatsApp (optional, `app/modules/mira`, migration 0020): `MIRA_WHATSAPP=on`, `TELNYX_API_KEY` (sends her replies
+from `WHATSAPP_BUSINESS_NUMBER`, default +6589220656), `ANTHROPIC_API_KEY` (`MIRA_MODEL`, default claude-haiku-5-5).
+She answers new customer texts from the Telnyx webhook in English, Chinese, Japanese and Spanish, books sessions and
+sells books and courses with Razorpay payment links (orders `source=whatsapp`; the `payment_link.paid` webhook event
+settles them and she confirms on WhatsApp; enable that event on the Razorpay webhook), saves retreat enquiries
+(`source=mira`, emailed to `RETREAT_NOTIFY_EMAILS`, so add Siddharth ji there) and leads (`form=whatsapp_mira`).
+She stays quiet for `MIRA_QUIET_HOURS` (12) after Sharan replies to that person from the WhatsApp Business app or after
+she hands the chat to him. Chat memory (`mira_messages`) is keyed by the hashed contact and deleted after 30 days;
+chat text is never logged.
 
 ## API overview
 | Area | Endpoints |

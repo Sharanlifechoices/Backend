@@ -82,3 +82,25 @@ def to_event(envelope: dict) -> Optional[dict]:
     when = data.get("occurred_at") or datetime.now(timezone.utc).isoformat()
     return {"event_id": str(data["id"])[:100], "occurred_at": when, "direction": direction, "origin": origin,
             "contact": contact_key(other)}
+
+
+def customer_text(envelope: dict) -> tuple[str, str] | None:
+    """(customer's number, text) for a new text message from a customer, for Mira. None for anything else.
+    The text is handed straight to Mira and never stored by this module."""
+    data = (envelope or {}).get("data") or {}
+    p = data.get("payload") or {}
+    if data.get("event_type") != "message.received" or str(p.get("type") or "").upper() != "WHATSAPP":
+        return None
+    body = p.get("body") if isinstance(p.get("body"), dict) else {}
+    kind = str(body.get("type") or "").lower()
+    if kind == "text":
+        text = ((body.get("text") or {}).get("body") or "") if isinstance(body.get("text"), dict) else str(body.get("text") or "")
+    elif kind == "interactive":
+        reply = (body.get("interactive") or {})
+        text = str((reply.get("button_reply") or reply.get("list_reply") or {}).get("title") or "")
+    elif kind == "button":
+        text = str((body.get("button") or {}).get("text") or "")
+    else:
+        return None
+    number = _number(p.get("from"))
+    return (number, text.strip()) if number and text.strip() else None

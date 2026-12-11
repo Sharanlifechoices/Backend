@@ -28,6 +28,17 @@ class OrdersRepo:
     def attach_razorpay_order(self, order_id: str, razorpay_order_id: str) -> None:
         self._db.table("orders").update({"razorpay_order_id": razorpay_order_id}).eq("id", order_id).execute()
 
+    def attach_payment_link(self, order_id: str, payment_link_id: str) -> None:
+        self._db.table("orders").update({"razorpay_payment_link_id": payment_link_id}).eq("id", order_id).execute()
+
+    def by_id(self, order_id: str) -> Optional[dict]:
+        try:
+            UUID(str(order_id))
+        except ValueError:
+            return None
+        rows = self._db.table("orders").select("*").eq("id", order_id).limit(1).execute().data
+        return rows[0] if rows else None
+
     def mark_failed(self, order_id: str) -> None:
         self._db.table("orders").update({"status": "failed"}).eq("id", order_id).eq("status", "created").execute()
 

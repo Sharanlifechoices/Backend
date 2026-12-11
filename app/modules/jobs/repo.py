@@ -87,6 +87,10 @@ class JobsRepo:
     def delete_user(self, user_id: str) -> None:
         self._db.auth.admin.delete_user(user_id)
 
+    def delete_old_mira_messages(self, cutoff: datetime) -> None:
+        """Mira's WhatsApp chat memory is kept for 30 days only (migration 0020)."""
+        self._db.table("mira_messages").delete().lt("created_at", _iso(cutoff)).execute()
+
 
 _jobs: Optional[JobsRepo] = None
 _log: Optional[EmailLogRepo] = None

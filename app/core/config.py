@@ -78,6 +78,17 @@ class Settings(BaseSettings):
     telnyx_public_key: str = Field(default="", validation_alias="TELNYX_PUBLIC_KEY")
     whatsapp_hash_key: str = Field(default="", validation_alias="WHATSAPP_HASH_KEY")  # optional; OTP_SECRET is used if empty
 
+    # Mira on WhatsApp (app/modules/mira). She answers customers on the business number through the Telnyx API,
+    # thinks with Claude (Anthropic API), books sessions with Razorpay payment links and saves leads and enquiries.
+    # Off until MIRA_WHATSAPP=on and all three keys are set. She stays quiet in a chat for MIRA_QUIET_HOURS after
+    # Sharan replies to that person himself from the WhatsApp Business app.
+    mira_whatsapp: str = Field(default="off", validation_alias="MIRA_WHATSAPP")  # on / off
+    telnyx_api_key: str = Field(default="", validation_alias="TELNYX_API_KEY")
+    whatsapp_business_number: str = Field(default="+6589220656", validation_alias="WHATSAPP_BUSINESS_NUMBER")
+    anthropic_api_key: str = Field(default="", validation_alias="ANTHROPIC_API_KEY")
+    mira_model: str = Field(default="claude-haiku-5-5", validation_alias="MIRA_MODEL")
+    mira_quiet_hours: int = Field(default=12, validation_alias="MIRA_QUIET_HOURS")
+
     # Logging
     log_level: str = "INFO"
     log_file: str = "logs/api.log"  # empty string disables the rotating file handler
@@ -112,6 +123,11 @@ class Settings(BaseSettings):
     @property
     def razorpay_enabled(self) -> bool:
         return bool(self.razorpay_key_id and self.razorpay_key_secret)
+
+    @property
+    def mira_enabled(self) -> bool:
+        return self.mira_whatsapp.strip().lower() in ("on", "true", "1", "yes") and bool(
+            self.telnyx_api_key and self.anthropic_api_key and self.whatsapp_business_number)
 
 
 @lru_cache
