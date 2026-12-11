@@ -10,7 +10,7 @@ import logging
 from datetime import date, timedelta
 from typing import Optional
 
-from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request, status
+from fastapi import APIRouter, BackgroundTasks, Depends, Header, HTTPException, Query, Request, status
 from fastapi.concurrency import run_in_threadpool
 from pydantic import BaseModel, Field
 
@@ -178,8 +178,32 @@ async def verify_payment(
     return _order_view(paid, paid["items"], catalog)
 
 
+async def _payment_link_paid(event: dict, payment: dict, catalog: CatalogRepo, repo: OrdersRepo, background: BackgroundTasks) -> dict:
+    """A WhatsApp booking made by Mira was paid through its payment link (reference_id = our order id)."""
+    link = ((event.get("payload") or {}).get("payment_link") or {}).get("entity") or {}
+    order = await run_in_threadpool(repo.by_id, str(link.get("reference_id") or ""))
+    if order is None:
+        log_event(_log, "payment link for unknown order", {"reference_id": link.get("reference_id")}, level=logging.WARNING)
+        return {"status": "unknown_order"}
+    if payment.get("amount") != order["total_minor"] or payment.get("currency") != order["currency"]:
+        log_event(_log, "payment link amount mismatch", {"order_id": order["id"], "paid": payment.get("amount")}, level=logging.ERROR)
+        return {"status": "amount_mismatch"}
+    rp_order = payment.get("order_id") or ""
+    if not rp_order:
+        return {"status": "ignored"}
+    if order.get("razorpay_order_id") != rp_order:
+        await run_in_threadpool(repo.attach_razorpay_order, order["id"], rp_order)
+    was_paid = order["status"] == "paid"
+    paid = await fulfil_paid_order(repo, catalog, rp_order, payment.get("id", ""))  # errors -> 500 so Razorpay retries
+    if paid and not was_paid and order.get("source") == "whatsapp":
+        from app.modules.mira.service import confirm_paid_on_whatsapp  # lazy: keeps orders free of Mira when it is off
+
+        background.add_task(confirm_paid_on_whatsapp, paid)
+    return {"status": "ok"}
+
+
 @router.post("/webhooks/razorpay")
-async def razorpay_webhook(request: Request, x_razorpay_signature: Optional[str] = Header(default=None),
+async def razorpay_webhook(request: Request, background: BackgroundTasks, x_razorpay_signature: Optional[str] = Header(default=None),
                            catalog: CatalogRepo = Depends(warm_catalog), repo: OrdersRepo = Depends(get_orders_repo)):
     """Source of truth for payments: still settles the order if the customer closed the tab before /checkout/verify."""
     raw = await request.body()
@@ -191,6 +215,8 @@ async def razorpay_webhook(request: Request, x_razorpay_signature: Optional[str]
         entity = event["payload"]["payment"]["entity"]
     except (ValueError, KeyError, TypeError):
         return {"status": "ignored"}  # e.g. refund or other events we do not handle
+    if event.get("event") == "payment_link.paid":
+        return await _payment_link_paid(event, entity, catalog, repo, background)
     if event.get("event") not in _WEBHOOK_EVENTS:
         return {"status": "ignored"}
 

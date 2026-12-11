@@ -115,6 +115,9 @@ async def run_followups(repo: JobsRepo, log: EmailLogRepo, suppressions: Suppres
     return stats
 
 
+MIRA_MEMORY_MAX_AGE = timedelta(days=30)
+
+
 async def run_cleanup(repo: JobsRepo, now: datetime) -> dict:
     """Delete signups that never verified their email (their profile goes with the auth user)."""
     deleted = failed = 0
@@ -125,6 +128,10 @@ async def run_cleanup(repo: JobsRepo, now: datetime) -> dict:
         except Exception as exc:
             failed += 1
             log_event(_log, "stale signup cleanup failed", {"user_id": row["user_id"], "error": type(exc).__name__}, level=logging.ERROR)
+    try:
+        await asyncio.to_thread(repo.delete_old_mira_messages, now - MIRA_MEMORY_MAX_AGE)
+    except Exception as exc:  # table missing until migration 0020 runs
+        log_event(_log, "mira memory cleanup skipped", {"error": type(exc).__name__}, level=logging.WARNING)
     return {"deleted": deleted, "failed": failed}
 
 
