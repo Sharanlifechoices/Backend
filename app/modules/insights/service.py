@@ -28,6 +28,10 @@ EMAIL_LABELS = {
     "grekz-book": "Grekz Book (free reading follow-up)",
     "grekz-report": "Grekz Monday report",
 }
+# email_log rows whose kind starts with this are markers, not emails (the daily job's "I ran" line).
+MARKER_PREFIX = "job-"
+# GA4 campaign names that mean "no campaign".
+_NO_CAMPAIGN = {"", "(not set)", "(direct)", "(organic)", "(referral)", "(none)", "(cross-network)"}
 
 # enquiry sources recorded by hand → the same channel labels as the website's first-visit tracking
 _SOURCE_CHANNEL = {"whatsapp": "whatsapp", "email": "email", "phone": "phone", "mira": "mira", "make": "other", "other": "other"}
@@ -228,6 +232,7 @@ def summarise(
     birthdays = {"with_dob": len(dobs), "next_7_days": upcoming, "by_month": by_month, "karmic": karmic_counts}
 
     # -- messages ---------------------------------------------------------------------------------
+    email_log = [r for r in email_log if not (r.get("kind") or "").startswith(MARKER_PREFIX)]
     log_now = in_range(email_log, since, until)
     per_kind: dict[str, dict] = {}
     for r in log_now:
@@ -247,6 +252,11 @@ def summarise(
     waiting = sum(1 for r in enquiry_status if r.get("status") == "new" and (parse_ts(r.get("created_at")) or now) < now - timedelta(hours=24))
     lead_status = Counter(l.get("status") or "new" for l in leads)
 
+    # -- WizTec (business enquiries from /wiztec) and campaigns ------------------------------------------
+    wiztec_now = sum(1 for l in l_now if l.get("form") == "wiztec")
+    wiztec_prev = sum(1 for l in l_prev if l.get("form") == "wiztec")
+    campaigns = campaign_totals(p_now + e_now + l_now, paid_now)
+
     sent_now = sum(r["sent"] for r in emails)
     failed_now = sum(r["failed"] for r in emails)
     kpis = {
@@ -256,6 +266,7 @@ def summarise(
         "contact_leads": {"value": len(l_now), "previous": len(l_prev)},
         "free_reading_leads": {"value": sum(1 for l in l_now if l.get("form") == "numbersayso_app"),
                                "previous": sum(1 for l in l_prev if l.get("form") == "numbersayso_app")},
+        "wiztec_leads": {"value": wiztec_now, "previous": wiztec_prev},
         "paid_orders": {"value": len(paid_now), "previous": len(paid_prev)},
         "emails": {"sent": sent_now, "failed": failed_now,
                    "previous_sent": sum(1 for r in emails_prev if r.get("status") == "sent")},
@@ -280,7 +291,125 @@ def summarise(
         "newsletter": newsletter,
         "enquiries": {"by_status": {s: status_counts.get(s, 0) for s in ("new", "replied", "booked", "closed")}, "waiting_24h": waiting},
         "contact_leads": {"by_status": {s: lead_status.get(s, 0) for s in ("new", "replied", "customer", "closed")}},
+        "campaigns": campaigns,
     }
+
+
+def campaign_of(row: dict) -> str:
+    """The utm_campaign a person first arrived with ("numbersayso"), lower-case, or '' for none."""
+    c = (row.get("campaign") or "").strip().lower()
+    return "" if c in _NO_CAMPAIGN else c
+
+
+def campaign_totals(contacts: list[dict], paid: list[dict]) -> dict[str, dict]:
+    """New contacts, paid orders and sales per campaign tag, from the first-visit details we store."""
+    out: dict[str, dict] = {}
+
+    def row(c):
+        return out.setdefault(c, {"campaign": c, "contacts": 0, "orders": 0, "sales": {}})
+    for r in contacts:
+        c = campaign_of(r)
+        if c:
+            row(c)["contacts"] += 1
+    for o in paid:
+        c = campaign_of(o)
+        if c:
+            x = row(c)
+            x["orders"] += 1
+            cur = o.get("currency") or "SGD"
+            x["sales"][cur] = x["sales"].get(cur, 0) + int(o.get("total_minor") or 0)
+    return out
+
+
+def merge_campaigns(db: dict[str, dict], ga: dict) -> list[dict]:
+    """One row per campaign: Google Analytics visits and shop page views next to our own contacts and sales."""
+    rows = {k: {"campaign": k, "visits": None, "shop_views": None, **v} for k, v in db.items()}
+    have_ga = ga.get("configured") and "error" not in ga
+    if have_ga:
+        for r in rows.values():
+            r["visits"], r["shop_views"] = 0, 0
+        for g in ga.get("campaigns") or []:
+            c = (g.get("campaign") or "").strip().lower()
+            if c in _NO_CAMPAIGN:
+                continue
+            r = rows.setdefault(c, {"campaign": c, "visits": 0, "shop_views": 0, "contacts": 0, "orders": 0, "sales": {}})
+            r["visits"] = (r["visits"] or 0) + int(g.get("sessions") or 0)
+            r["shop_views"] = (r["shop_views"] or 0) + int(g.get("shop_views") or 0)
+    return sorted(rows.values(), key=lambda r: (-(r["orders"]), -(r["contacts"]), -(r["visits"] or 0), r["campaign"]))
+
+
+def _age(now: datetime, ts) -> Optional[float]:
+    t = parse_ts(ts)
+    return (now - t).total_seconds() / 3600 if t else None
+
+
+def _latest(rows: Iterable[dict], field: str = "created_at") -> Optional[str]:
+    ts = [t for t in (parse_ts(r.get(field)) for r in rows) if t]
+    return max(ts).isoformat() if ts else None
+
+
+def summarise_health(
+    *, now: datetime, profiles: list[dict], enquiries: list[dict], leads: list[dict], orders: list[dict],
+    email_log: list[dict], job_run: Optional[dict], ga: dict, mira: dict, whatsapp: dict, whatsapp_last: Optional[str],
+) -> list[dict]:
+    """Is every feed still sending data? One line each: state ok / warn / bad / off, a plain sentence and
+    the last time data arrived. Rows may cover any period; only the newest matter."""
+    out = []
+
+    def add(key, label, state, detail, last=None):
+        out.append({"key": key, "label": label, "state": state, "detail": detail, "last": last})
+
+    # Daily job (birthdays, follow-ups, clean-up), called by cron-job.org once a day.
+    if not job_run:
+        add("daily_job", "Daily job", "warn", "No run recorded yet. It is recorded from this update on; check cron-job.org if this stays.")
+    else:
+        h = _age(now, job_run.get("created_at"))
+        if h is not None and h > 36:
+            add("daily_job", "Daily job", "bad", "Has not run for more than a day and a half. Check cron-job.org.", job_run.get("created_at"))
+        elif job_run.get("status") == "failed":
+            add("daily_job", "Daily job", "warn", "Ran, but one part stopped with an error. Check the Render log.", job_run.get("created_at"))
+        else:
+            add("daily_job", "Daily job", "ok", "Birthday emails, follow-ups and clean-up ran on time.", job_run.get("created_at"))
+
+    # Emails
+    emails = [r for r in email_log if not (r.get("kind") or "").startswith(MARKER_PREFIX)]
+    week = [r for r in emails if (_age(now, r.get("created_at")) or 1e9) <= 24 * 7]
+    failed = sum(1 for r in week if r.get("status") == "failed")
+    last_sent = _latest(r for r in emails if r.get("status") == "sent")
+    if failed:
+        add("emails", "Emails", "bad" if failed >= 3 else "warn", f"{failed} failed in the last 7 days. See the Emails card.", last_sent)
+    else:
+        add("emails", "Emails", "ok", "No failed emails in the last 7 days.", last_sent)
+
+    # Website forms: quiet is possible, but a whole week with nobody at all is worth a look.
+    last_contact = _latest(list(profiles) + list(enquiries) + list(leads))
+    h = _age(now, last_contact)
+    if h is None or h > 24 * 7:
+        add("forms", "Website forms", "warn", "No sign-up, enquiry or lead for 7 days. Quiet week, or try a form yourself.", last_contact)
+    else:
+        add("forms", "Website forms", "ok", "Sign-ups, enquiries and leads are arriving.", last_contact)
+    last_paid = _latest((o for o in orders if o.get("status") == "paid"), "paid_at")
+    add("payments", "Payments", "ok" if last_paid else "warn",
+        "Razorpay payments are being confirmed." if last_paid else "No paid order in this period.", last_paid)
+
+    # Connected services
+    def service(key, label, data, ok_text, off_text):
+        if not data.get("configured"):
+            add(key, label, "off", off_text)
+        elif data.get("error"):
+            add(key, label, "bad", data["error"])
+        else:
+            add(key, label, "ok", ok_text)
+    service("ga4", "Google Analytics", ga, "Visitor numbers are coming in.", "Not connected.")
+    if out[-1]["state"] == "ok" and not ga.get("visitors"):
+        out[-1].update(state="warn", detail="Connected, but no visitors counted in this period.")
+    service("mira", "Mira (ElevenLabs)", mira, "Her conversations are being counted.", "Not connected.")
+    service("whatsapp", "WhatsApp (Telnyx)", whatsapp, "Chats are being counted.", "Not connected.")
+    if out[-1]["state"] == "ok":
+        out[-1]["last"] = whatsapp_last
+        if not whatsapp_last:
+            out[-1].update(state="warn", detail="Connected, but no chat recorded in this period. Check the Telnyx webhook.")
+    return out
 
 
 def summarise_whatsapp(*, days: int, now: datetime, events: list[dict], new_contacts: list[dict], known: set[str]) -> dict:

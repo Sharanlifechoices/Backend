@@ -36,6 +36,9 @@ class FakeLog:
     def mark_failed(self, key, error):
         self.rows[key]["status"] = "failed"
 
+    def record(self, kind, recipient, status, provider_id="", error=""):
+        self.rows[f"log:{kind}:{len(self.rows)}"] = {"status": status, "kind": kind, "to": recipient, "error": error}
+
 
 class FakeSuppressions:
     def __init__(self):
@@ -226,3 +229,10 @@ def test_birthday_goes_to_buyers_without_an_account_unless_unsubscribed(env):
     assert out["sent"] == 1 and out["skipped"] == 1 and sent[0]["to"] == "guest@x.com" and "Gita" in sent[0]["html"]
     run(repo, log, supp)
     assert len(sent) == 1 and "birthday:guest@x.com:2026" in log.rows  # once per year
+
+
+def test_each_run_leaves_one_marker_for_the_health_card(env):
+    repo, log = env[0], env[1]
+    run(repo, log)
+    marks = [r for r in log.rows.values() if r["kind"] == "job-daily"]
+    assert marks == [{"status": "sent", "kind": "job-daily", "to": "", "error": ""}]
