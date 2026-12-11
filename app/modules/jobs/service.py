@@ -153,4 +153,11 @@ async def run_daily(
             result[name] = {"error": type(exc).__name__}
     result["duration_ms"] = round((time.monotonic() - started) * 1000)
     log_event(_log, "daily jobs finished", result)
+    # One "I ran" line in email_log (kind job-daily, no recipient), read by the Insights health card and
+    # left out of the email counts. A failed part shows as status "failed".
+    crashed = [n for n, r in result.items() if isinstance(r, dict) and "error" in r]
+    try:
+        log.record("job-daily", "", "failed" if crashed else "sent", "", ("crashed: " + ", ".join(crashed)) if crashed else "")
+    except Exception as exc:
+        log_event(_log, "daily job marker not saved", {"error": type(exc).__name__}, level=logging.WARNING)
     return result
