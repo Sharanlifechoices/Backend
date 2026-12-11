@@ -4,7 +4,7 @@ The NumberSaySo Guide app (free reading, /free-reading on the website) saves peo
 The WizTec page (/wiztec, AI Design Engineer service) saves business enquiries here with form "wiztec"
 and a note of the business and what they need, before WhatsApp opens.
 
-Public:  POST  /contact-leads                (website form; needs the contact tick box)
+Public:  POST  /contact-leads                (website form; needs the contact tick box; Contact Us ones email the team)
 Admin:   GET   /admin/contact-leads          (list, filter by status, search, counts)
          PATCH /admin/contact-leads/{id}     (status new/replied/customer/closed, private notes)
 """
@@ -15,12 +15,15 @@ import logging
 from datetime import date, datetime, timezone
 from typing import Literal, Optional
 
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, status
 from fastapi.concurrency import run_in_threadpool
 from pydantic import BaseModel, EmailStr, Field, field_validator
 
 from app.core.admin_auth import AdminIdentity, require_admin
 from app.core.attribution import Attribution, attribution_fields
+from app.core.config import settings
+from app.core.email import send_email
+from app.core.email_templates import contact_lead_notify_email
 from app.core.logging_setup import log_event
 from app.core.rate_limit import check_key, rate_limit
 from app.modules.enquiries.router import MARKETING_CONSENT_TEXT
@@ -138,8 +141,21 @@ class LeadUpdate(BaseModel):
     admin_notes: Optional[str] = Field(None, max_length=5000)
 
 
+async def _notify_team(lead: dict) -> None:
+    """Background task: email the team (same list as retreat enquiries). A failure never loses the lead."""
+    recipients = settings.retreat_notify_list
+    if not recipients:
+        return
+    try:
+        subject, html = contact_lead_notify_email(lead, f"{settings.frontend_url}/secretadmin?tab=leads")
+        for to in recipients:
+            await send_email(to=to, subject=subject, html=html, kind="contact-lead-notify", reply_to=lead.get("email") or None)
+    except Exception as exc:
+        log_event(_log, "contact lead team notification failed", {"lead_id": lead.get("id"), "error": type(exc).__name__}, level=logging.ERROR)
+
+
 @public_router.post("/contact-leads", status_code=201, dependencies=[Depends(rate_limit("contact-lead", 10, 3600))])
-async def submit_lead(body: ContactLead, repo: LeadsRepo = Depends(get_leads_repo)):
+async def submit_lead(body: ContactLead, background: BackgroundTasks, repo: LeadsRepo = Depends(get_leads_repo)):
     if body.company:
         log_event(_log, "contact lead honeypot", {})
         return {"received": True}
@@ -156,6 +172,8 @@ async def submit_lead(body: ContactLead, repo: LeadsRepo = Depends(get_leads_rep
         row["admin_notes"] = (body.wiztec or WizTecDetails()).note()
     lead = await run_in_threadpool(repo.create, row)
     log_event(_log, "contact lead received", {"lead_id": lead["id"], "form": body.form, "channel": row.get("channel", "")})
+    if body.form == "contact_us":  # free reading app leads stay in the admin panel only (Sharan, 2026-12-06)
+        background.add_task(_notify_team, lead)
     return {"received": True, "id": lead["id"]}
 
 
