@@ -1,6 +1,8 @@
 """Contact Us leads: the floating Contact Us form saves the person here, then opens WhatsApp as before.
 The NumberSaySo Guide app (free reading, /free-reading on the website) saves people here too, with form
 "numbersayso_app" and a short readable note of what they did (reading type, number, deeper-reading slot).
+The WizTec page (/wiztec, AI Design Engineer service) saves business enquiries here with form "wiztec"
+and a note of the business and what they need, before WhatsApp opens.
 
 Public:  POST  /contact-leads                (website form; needs the contact tick box; Contact Us ones email the team)
 Admin:   GET   /admin/contact-leads          (list, filter by status, search, counts)
@@ -34,7 +36,9 @@ CONTACT_LEAD_CONSENT_TEXT = "I agree that My LifeChoices may contact me by email
 # Shown next to the required tick box in the NumberSaySo Guide app (Frontend tools/build_numbersayso.py).
 NUMBERSAYSO_CONSENT_TEXT = ("I agree to share these details with SharanJi Baba, and that My LifeChoices may contact me "
                             "by email, phone or WhatsApp about my reading.")
-CONSENT_BY_FORM = {"contact_us": CONTACT_LEAD_CONSENT_TEXT, "numbersayso_app": NUMBERSAYSO_CONSENT_TEXT}
+# Shown next to the required tick box on the WizTec enquiry form (Frontend components/WizTecEnquiry.jsx).
+WIZTEC_CONSENT_TEXT = "I agree that WizTec and My LifeChoices may contact me by email, phone or WhatsApp about my enquiry."
+CONSENT_BY_FORM = {"contact_us": CONTACT_LEAD_CONSENT_TEXT, "numbersayso_app": NUMBERSAYSO_CONSENT_TEXT, "wiztec": WIZTEC_CONSENT_TEXT}
 APP_ACTIONS = {"pdf": "downloaded the summary PDF", "whatsapp": "sent the reading on WhatsApp",
                "deep_reading": "asked for a deeper reading"}
 
@@ -75,6 +79,25 @@ class AppDetails(BaseModel):
         return ", ".join(parts) + "."
 
 
+class WizTecDetails(BaseModel):
+    """A WizTec business enquiry: the business and, optionally, what they would like built."""
+    business: str = Field("", max_length=120)
+    need: str = Field("", max_length=500)
+
+    @field_validator("business", "need", mode="before")
+    @classmethod
+    def _strip(cls, v):
+        return " ".join(v.split()) if isinstance(v, str) else v
+
+    def note(self) -> str:
+        parts = ["From the WizTec page"]
+        if self.business:
+            parts.append(f"business: {self.business}")
+        if self.need:
+            parts.append(f"needs: {self.need}")
+        return ". ".join(parts) + "."
+
+
 class ContactLead(BaseModel):
     name: str = Field(min_length=1, max_length=120)
     email: EmailStr
@@ -83,8 +106,9 @@ class ContactLead(BaseModel):
     contact_consent: bool
     marketing_consent: bool = False
     company: str = Field("", max_length=200)  # hidden honeypot field
-    form: Literal["contact_us", "numbersayso_app"] = "contact_us"
+    form: Literal["contact_us", "numbersayso_app", "wiztec"] = "contact_us"
     details: Optional[AppDetails] = None  # NumberSaySo app only
+    wiztec: Optional[WizTecDetails] = None  # WizTec page only
     attribution: Optional[Attribution] = None
 
     @field_validator("name", "phone", mode="before")
@@ -144,6 +168,8 @@ async def submit_lead(body: ContactLead, background: BackgroundTasks, repo: Lead
     }
     if body.form == "numbersayso_app":
         row["admin_notes"] = (body.details or AppDetails()).note()
+    elif body.form == "wiztec":
+        row["admin_notes"] = (body.wiztec or WizTecDetails()).note()
     lead = await run_in_threadpool(repo.create, row)
     log_event(_log, "contact lead received", {"lead_id": lead["id"], "form": body.form, "channel": row.get("channel", "")})
     if body.form == "contact_us":  # free reading app leads stay in the admin panel only (Sharan, 2026-12-06)

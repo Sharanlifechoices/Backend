@@ -14,7 +14,7 @@ from app.core.email_templates import purchase_email
 from app.main import app
 from app.modules.insights import ga4, mira
 from app.modules.insights.repo import get_insights_repo
-from app.modules.insights.service import karmic, summarise
+from app.modules.insights.service import karmic, merge_campaigns, summarise, summarise_health
 from app.modules.leads import router as leads_router
 from app.modules.leads.repo import get_leads_repo
 from app.modules.orders.service import build_receipt, receipt_number
@@ -125,6 +125,7 @@ class FakeInsightsRepo:
     def whatsapp_events(self, since): return []
     def whatsapp_new_contacts(self, since): return []
     def known_phones(self): return ["+65 1111 2222"]
+    def last_job_run(self): return {"status": "sent", "created_at": datetime.now(timezone.utc).isoformat()}
 
 
 @pytest.fixture
@@ -316,3 +317,72 @@ def test_contact_lead_is_saved_even_if_the_email_fails(leads, monkeypatch):
     monkeypatch.setattr(leads_router, "send_email", broken)
     assert leads.post("/contact-leads", json=LEAD).status_code == 201
     assert len(leads.repo.rows) == 1
+
+
+# ---- Stage 1 (Dec 2026): WizTec leads, campaigns, health -------------------------------------------
+def test_wiztec_lead_keeps_its_own_consent_and_a_note(leads):
+    body = {"name": "Lim", "email": "lim@pub.example", "phone": "+66 81 234 5678", "contact_consent": True, "form": "wiztec",
+            "wiztec": {"business": " Songkhla  Pub ", "need": "Bookings and a menu app"}, "attribution": {"source": "fb", "campaign": "wiztec"}}
+    assert leads.post("/contact-leads", json=body).status_code == 201
+    row = leads.repo.rows[0]
+    assert row["form"] == "wiztec" and row["consent_text"].startswith("I agree that WizTec and My LifeChoices")
+    assert row["admin_notes"] == "From the WizTec page. business: Songkhla Pub. needs: Bookings and a menu app."
+    assert row["attribution"]["campaign"] == "wiztec" and "dob" in row and row["dob"] is None
+
+
+def test_wiztec_leads_and_campaigns_are_counted():
+    r = rows()
+    r["leads"] = r["leads"] + [{"id": "l2", "created_at": ago(1), "status": "new", "form": "wiztec", "campaign": "wiztec"}]
+    r["profiles"][0]["campaign"] = "NumberSaySo"
+    r["orders"][0]["campaign"] = "numbersayso"
+    r["email_log"] = r["email_log"] + [{"kind": "job-daily", "status": "sent", "created_at": ago(1)}]
+    out = summarise(days=30, now=NOW, **r)
+    assert out["kpis"]["wiztec_leads"] == {"value": 1, "previous": 0, "change_pct": None}
+    assert out["campaigns"]["numbersayso"] == {"campaign": "numbersayso", "contacts": 1, "orders": 1, "sales": {"SGD": 2775}}
+    assert out["campaigns"]["wiztec"]["contacts"] == 1
+    assert all(e["kind"] != "job-daily" for e in out["emails"])  # the job marker is not an email
+    merged = merge_campaigns(out["campaigns"], {"configured": True, "campaigns": [
+        {"campaign": "numbersayso", "sessions": 40, "shop_views": 12}, {"campaign": "(direct)", "sessions": 99}, {"campaign": "yoga", "sessions": 5}]})
+    assert [m["campaign"] for m in merged] == ["numbersayso", "wiztec", "yoga"]
+    assert merged[0]["visits"] == 40 and merged[0]["shop_views"] == 12 and merged[1]["visits"] == 0
+    assert merge_campaigns(out["campaigns"], {"configured": False})[0]["visits"] is None
+
+
+def test_health_lines():
+    base = dict(now=NOW, profiles=[{"created_at": ago(2)}], enquiries=[], leads=[], orders=[{"status": "paid", "paid_at": ago(3)}],
+                email_log=[{"kind": "welcome", "status": "sent", "created_at": ago(1)}],
+                job_run={"status": "sent", "created_at": ago(0, 5)}, ga={"configured": True, "visitors": 10},
+                mira={"configured": False}, whatsapp={"configured": True}, whatsapp_last=None)
+    h = {x["key"]: x for x in summarise_health(**base)}
+    assert {k: v["state"] for k, v in h.items()} == {"daily_job": "ok", "emails": "ok", "forms": "ok", "payments": "ok",
+                                                     "ga4": "ok", "mira": "off", "whatsapp": "warn"}
+    h = {x["key"]: x for x in summarise_health(**{**base, "job_run": {"status": "sent", "created_at": ago(2)},
+                                                   "email_log": [{"kind": "purchase", "status": "failed", "created_at": ago(1)}] * 3,
+                                                   "profiles": [{"created_at": ago(9)}], "ga": {"configured": True, "error": "GA down"}})}
+    assert h["daily_job"]["state"] == "bad" and h["emails"]["state"] == "bad" and h["forms"]["state"] == "warn"
+    assert h["ga4"] == {"key": "ga4", "label": "Google Analytics", "state": "bad", "detail": "GA down", "last": None}
+    assert summarise_health(**{**base, "job_run": None})[0]["state"] == "warn"
+
+
+def test_insights_endpoint_has_campaigns_wiztec_and_health(admin, monkeypatch):
+    async def fake_ga(days):
+        return {"configured": True, "visitors": 50, "wiztec_visits": 9, "wiztec_visitors": 6,
+                "events": {"wiztec_pitch_play": 3, "wiztec_whatsapp_click": 2}, "campaigns": [{"campaign": "numbersayso", "sessions": 20, "shop_views": 4}]}
+
+    async def fake_mira(days):
+        return {"configured": False}
+
+    monkeypatch.setattr(ga4, "fetch", fake_ga)
+    monkeypatch.setattr(mira, "fetch", fake_mira)
+    monkeypatch.setattr(settings, "telnyx_public_key", "")
+    body = admin.get("/admin/insights?days=30", headers=H).json()
+    assert body["wiztec"] == {"leads": 0, "leads_previous": 0, "wiztec_visits": 9, "wiztec_visitors": 6, "pitch_plays": 3, "whatsapp_clicks": 2}
+    assert body["campaigns"][0]["campaign"] == "numbersayso" and body["campaigns"][0]["visits"] == 20
+    assert {x["key"] for x in body["health"]} >= {"daily_job", "emails", "ga4", "mira", "whatsapp"}
+    assert "_health" not in body
+
+
+def test_ga4_campaign_rows_join_shop_views():
+    rows_ = ga4.campaign_rows([{"d": ["numbersayso"], "m": ["30"]}], [{"d": ["numbersayso", "/shop"], "m": ["5"]},
+                                                                      {"d": ["numbersayso", "/zh/books/3"], "m": ["2"]}, {"d": ["yoga", "/shop"], "m": ["1"]}])
+    assert rows_ == [{"campaign": "numbersayso", "sessions": 30, "shop_views": 7}, {"campaign": "yoga", "sessions": 0, "shop_views": 1}]

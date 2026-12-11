@@ -35,9 +35,10 @@ class InsightsRepo:
                 return rows
 
     def _with_channel(self, table: str, cols: str, build) -> list[dict]:
-        """Read `cols, channel`; before migration 0018 the column is missing, so read without it."""
+        """Read `cols, channel, campaign` (the utm_campaign from the stored first visit); before migration 0018
+        the columns are missing, so read without them."""
         try:
-            return self._all(lambda: build(self._db.table(table).select(f"{cols}, channel")))
+            return self._all(lambda: build(self._db.table(table).select(f"{cols}, channel, campaign:attribution->>campaign")))
         except APIError:
             self.has_lead_sources = False
             return self._all(lambda: build(self._db.table(table).select(cols)))
@@ -60,7 +61,7 @@ class InsightsRepo:
 
     def contact_leads(self, since: Optional[datetime] = None) -> list[dict]:
         def build():
-            q = self._db.table("contact_leads").select("id, created_at, status, dob, channel, form")
+            q = self._db.table("contact_leads").select("id, created_at, status, dob, channel, form, campaign:attribution->>campaign")
             return (q.gte("created_at", _iso(since)) if since else q).order("created_at")
         try:
             return self._all(build)
@@ -78,6 +79,12 @@ class InsightsRepo:
     # -- messages ---------------------------------------------------------------------------
     def email_log(self, since: datetime) -> list[dict]:
         return self._all(lambda: self._db.table("email_log").select("kind, status, dedupe_key, created_at").gte("created_at", _iso(since)).order("created_at"))
+
+    def last_job_run(self) -> Optional[dict]:
+        """The daily job's newest "I ran" marker (email_log kind job-daily), or None."""
+        rows = (self._db.table("email_log").select("status, created_at").eq("kind", "job-daily")
+                .order("created_at", desc=True).limit(1).execute().data)
+        return rows[0] if rows else None
 
     # -- WhatsApp (migration 0019) ------------------------------------------------------------
     def whatsapp_events(self, since: datetime) -> Optional[list[dict]]:

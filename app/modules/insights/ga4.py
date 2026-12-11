@@ -24,7 +24,10 @@ _log = logging.getLogger("insights.ga4")
 TOKEN_URL = "https://oauth2.googleapis.com/token"
 SCOPE = "https://www.googleapis.com/auth/analytics.readonly"
 API = "https://analyticsdata.googleapis.com/v1beta/properties/{pid}:runReport"
-EVENTS = ("numbersayso_reading", "whatsapp_click", "email_click", "generate_lead", "sign_up", "newsletter_signup", "add_to_cart", "begin_checkout", "purchase")
+EVENTS = ("numbersayso_reading", "numbersayso_buy_book", "whatsapp_click", "email_click", "generate_lead", "sign_up", "newsletter_signup",
+          "add_to_cart", "begin_checkout", "purchase", "wiztec_pitch_play", "wiztec_whatsapp_click")
+# Pages that count as "the shop" for campaign reporting (any language prefix).
+SHOP_PAGES = r"/(shop|books|courses)(/|$)"
 CACHE_SECONDS = 1800
 
 _cache: dict[int, tuple[float, dict]] = {}
@@ -77,6 +80,17 @@ def channel_label(ga_channel: str) -> str:
     return "other"
 
 
+def campaign_rows(campaigns: list[dict], shop: list[dict]) -> list[dict]:
+    """[{campaign, sessions, shop_views}] from the campaign report and the campaign x shop-page report."""
+    views: dict[str, int] = {}
+    for r in shop:
+        views[r["d"][0]] = views.get(r["d"][0], 0) + int(r["m"][0])
+    out = {r["d"][0]: {"campaign": r["d"][0], "sessions": int(r["m"][0]), "shop_views": views.get(r["d"][0], 0)} for r in campaigns}
+    for c, v in views.items():
+        out.setdefault(c, {"campaign": c, "sessions": 0, "shop_views": v})
+    return list(out.values())
+
+
 async def fetch(days: int) -> dict:
     """{configured, visitors, sessions, daily, channels, sources, events} or {configured, error}."""
     if not configured():
@@ -99,6 +113,20 @@ async def fetch(days: int) -> dict:
                                                     "orderBys": [{"metric": {"metricName": "sessions"}, "desc": True}]})
             events = await _report(client, token, {"dateRanges": rng, "dimensions": [{"name": "eventName"}], "metrics": [{"name": "eventCount"}],
                                                    "dimensionFilter": {"filter": {"fieldName": "eventName", "inListFilter": {"values": list(EVENTS)}}}})
+            # Extra reports (WizTec page, campaigns): if one fails, the main numbers above still show.
+            try:
+                wiztec = await _report(client, token, {"dateRanges": rng, "dimensions": [{"name": "pagePath"}],
+                                                       "metrics": [{"name": "screenPageViews"}, {"name": "activeUsers"}],
+                                                       "dimensionFilter": {"filter": {"fieldName": "pagePath", "stringFilter": {"matchType": "CONTAINS", "value": "/wiztec"}}}})
+                campaigns = await _report(client, token, {"dateRanges": rng, "dimensions": [{"name": "sessionCampaignName"}],
+                                                          "metrics": [{"name": "sessions"}], "limit": 25,
+                                                          "orderBys": [{"metric": {"metricName": "sessions"}, "desc": True}]})
+                shop = await _report(client, token, {"dateRanges": rng, "dimensions": [{"name": "sessionCampaignName"}, {"name": "pagePath"}],
+                                                     "metrics": [{"name": "screenPageViews"}], "limit": 500,
+                                                     "dimensionFilter": {"filter": {"fieldName": "pagePath", "stringFilter": {"matchType": "PARTIAL_REGEXP", "value": SHOP_PAGES}}}})
+            except Exception as exc:
+                log_event(_log, "ga4 extra report failed", {"error": str(exc)[:200]}, level=logging.WARNING)
+                wiztec, campaigns, shop = [], [], []
     except Exception as exc:
         log_event(_log, "ga4 report failed", {"error": str(exc)[:200]}, level=logging.WARNING)
         return {"configured": True, "error": "Google Analytics did not answer. Check the property id and that the service account is a Viewer."}
@@ -110,6 +138,10 @@ async def fetch(days: int) -> dict:
         "channels": sorted(({"channel": r["d"][0], "sessions": int(r["m"][0]), "visitors": int(r["m"][1])} for r in channels), key=lambda r: -r["sessions"]),
         "sources": [{"source": r["d"][0], "sessions": int(r["m"][0])} for r in sources],
         "events": {e: 0 for e in EVENTS} | {r["d"][0]: int(r["m"][0]) for r in events},
+        # /wiztec page views and (roughly, summed over language versions) visitors
+        "wiztec_visits": sum(int(r["m"][0]) for r in wiztec),
+        "wiztec_visitors": sum(int(r["m"][1]) for r in wiztec),
+        "campaigns": campaign_rows(campaigns, shop),
     }
     _cache[days] = (time.time() + CACHE_SECONDS, out)
     return out
