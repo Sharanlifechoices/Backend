@@ -273,11 +273,11 @@ def purchase_email(name: str, items: list[dict], total_label: str, receipt: dict
     return BOOK_SUBJECT, _layout("", body, support=False)
 
 
-def _unsub_footer(url: str) -> str:
+def _unsub_footer(url: str, reason: str = "you shopped with us") -> str:
     if not url:
         return ""
     return (
-        "You are receiving this because you shopped with us. "
+        f"You are receiving this because {escape(reason)}. "
         f'<a style="color:{_GOLD}" href="{escape(url, quote=True)}">Unsubscribe</a>'
     )
 
@@ -399,3 +399,67 @@ def retreat_notify_email(e: dict, admin_url: str) -> tuple[str, str]:
         + _button("Open Enquiries in the admin panel", admin_url)
     )
     return f"New retreat enquiry: {e.get('name', '')}", _layout("New retreat enquiry", body, support=False)
+
+
+# -- Grekz Bots ------------------------------------------------------------------------------------
+BOOK_NAMES = {
+    1: "Idealistic Innovator", 2: "Pragmatic Negotiator", 3: "Realistic Taskmaster", 4: "Idealistic Strategist",
+    5: "Pragmatic Architect", 6: "Realistic Protector", 7: "Idealistic Spiritualist", 8: "Pragmatic Commander", 9: "Realistic Creator",
+}
+
+
+def book_page_url(number: int, campaign: str = "grekz_book") -> str:
+    return f"{settings.frontend_url}/books/{number}?utm_source=email&utm_medium=email&utm_campaign={campaign}"
+
+
+def reading_book_email(name: str, number: int, unsubscribe_url: str = "") -> tuple[str, str]:
+    """Grekz Book: one email a few days after a free reading in the NumberSaySo app, about the reader's own book."""
+    title = BOOK_NAMES[number]
+    body = (
+        _letter(
+            f"Namaste {first_name(name)},",
+            f"A few days ago you did a free NumberSaySo reading on my website. Your karmic number is **{number} - the {title}**.",
+            "The free reading gives you the outline. Your book fills it in, chapter by chapter, written for your number only.",
+            "If something in your reading felt true, this is the place to go deeper.",
+        )
+        + _button(f"See Book {number} - {title}", book_page_url(number))
+        + _letter("If you have a question about your reading, just reply to this email. I read every reply myself.")
+        + _signature()
+    )
+    footer = _unsub_footer(unsubscribe_url, "you did a free NumberSaySo reading on our website and asked us to stay in touch")
+    return f"Your number {number} - the {title}", _layout("", body, footer, support=False)
+
+
+def trend(value: float, previous: float) -> str:
+    """Week-on-week arrow for the Monday report, e.g. "▲ 25%", "▼ 10%", "= same" or "new"."""
+    if value == previous:
+        return "= same"
+    if not previous:
+        return "▲ new"
+    pct = round((value - previous) / previous * 100)
+    return f"{'▲' if value > previous else '▼'} {abs(pct)}%"
+
+
+def _headline_row(label: str, value: str, arrow: str, note: str) -> str:
+    colour = "#7fd6a4" if arrow.startswith("▲") else "#ff8a7a" if arrow.startswith("▼") else "#8a87a6"
+    note_html = f'<br><span style="color:#8a87a6;font-size:12px">{escape(note)}</span>' if note else ""
+    cell = "padding:10px 0;border-bottom:1px solid #23234d"
+    return (f'<tr><td style="{cell}">{escape(label)}{note_html}</td>'
+            f'<td style="{cell};text-align:right;color:{_GOLD};font-size:20px;font-weight:bold;white-space:nowrap">{escape(value)}</td>'
+            f'<td style="{cell};text-align:right;color:{colour};font-size:13px;white-space:nowrap;padding-left:12px">{escape(arrow)}</td></tr>')
+
+
+def weekly_report_email(week_label: str, headlines: list[tuple[str, str, str, str]], decisions: list[str], admin_url: str) -> tuple[str, str]:
+    """Grekz Report: the Monday summary for the owners. `headlines` are (label, value, arrow, note); `decisions`
+    are up to 3 yes/no questions. Everything is plain text and escaped here."""
+    table = ('<table width="100%" cellpadding="0" cellspacing="0" style="font-size:14px">'
+             + "".join(_headline_row(*h) for h in headlines) + "</table>")
+    if decisions:
+        items = "".join(f'<li style="margin:0 0 10px">{escape(d)}</li>' for d in decisions[:3])
+        asks = (f'<p style="margin-top:22px"><strong style="color:{_GOLD}">Your decisions this week</strong></p>'
+                f'<ol style="padding-left:20px;margin:0">{items}</ol>'
+                + _letter("Answer in your Grekz chat with Claude, for example: 1 yes, 2 no. Nothing happens until you answer."))
+    else:
+        asks = _letter("No decisions needed this week.")
+    body = _letter(f"Your online presence, {week_label}, compared with the week before.") + table + asks + _button("Open Insights", admin_url)
+    return f"Grekz Report - {week_label}", _layout("Grekz Report", body, "Sent by Grekz Bots to the website owners only.", support=False)
