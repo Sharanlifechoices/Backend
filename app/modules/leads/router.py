@@ -3,6 +3,8 @@ The NumberSaySo Guide app (free reading, /free-reading on the website) saves peo
 "numbersayso_app" and a short readable note of what they did (reading type, number, deeper-reading slot).
 The WizTec page (/wiztec, AI Design Engineer service) saves business enquiries here with form "wiztec"
 and a note of the business and what they need, before WhatsApp opens.
+The Soulmate Sketch page (/soulmate-sketch, a pencil sketch drawn from the birth date) saves people who
+tick its box with form "soulmate_sketch" and a note of their numbers.
 
 Public:  POST  /contact-leads                (website form; needs the contact tick box)
 Admin:   GET   /admin/contact-leads          (list, filter by status, search, counts)
@@ -35,7 +37,11 @@ NUMBERSAYSO_CONSENT_TEXT = ("I agree to share these details with SharanJi Baba, 
                             "by email, phone or WhatsApp about my reading.")
 # Shown next to the required tick box on the WizTec enquiry form (Frontend components/WizTecEnquiry.jsx).
 WIZTEC_CONSENT_TEXT = "I agree that WizTec and My LifeChoices may contact me by email, phone or WhatsApp about my enquiry."
-CONSENT_BY_FORM = {"contact_us": CONTACT_LEAD_CONSENT_TEXT, "numbersayso_app": NUMBERSAYSO_CONSENT_TEXT, "wiztec": WIZTEC_CONSENT_TEXT}
+# Shown next to the required tick box on the Soulmate Sketch page (Frontend pages/SoulmateSketch.jsx).
+SOULMATE_CONSENT_TEXT = ("I agree to share these details with SharanJi Baba, and that My LifeChoices may contact me "
+                         "by email, phone or WhatsApp about my soulmate sketch.")
+CONSENT_BY_FORM = {"contact_us": CONTACT_LEAD_CONSENT_TEXT, "numbersayso_app": NUMBERSAYSO_CONSENT_TEXT,
+                   "wiztec": WIZTEC_CONSENT_TEXT, "soulmate_sketch": SOULMATE_CONSENT_TEXT}
 APP_ACTIONS = {"pdf": "downloaded the summary PDF", "whatsapp": "sent the reading on WhatsApp",
                "deep_reading": "asked for a deeper reading"}
 
@@ -95,6 +101,23 @@ class WizTecDetails(BaseModel):
         return ". ".join(parts) + "."
 
 
+class SketchDetails(BaseModel):
+    """What the person saw on the Soulmate Sketch page. Numbers only; no photo ever reaches the server."""
+    number: Optional[int] = Field(None, ge=1, le=9)
+    soulmate_number: Optional[int] = Field(None, ge=1, le=9)
+    drawn_to: Literal["man", "woman", "any", ""] = ""
+
+    def note(self) -> str:
+        parts = ["From the Soulmate Sketch page"]
+        if self.number:
+            parts.append(f"their number {self.number}")
+        if self.soulmate_number:
+            parts.append(f"soulmate number {self.soulmate_number}")
+        if self.drawn_to:
+            parts.append({"man": "drawn to a man", "woman": "drawn to a woman", "any": "chose surprise me"}[self.drawn_to])
+        return ", ".join(parts) + "."
+
+
 class ContactLead(BaseModel):
     name: str = Field(min_length=1, max_length=120)
     email: EmailStr
@@ -103,9 +126,10 @@ class ContactLead(BaseModel):
     contact_consent: bool
     marketing_consent: bool = False
     company: str = Field("", max_length=200)  # hidden honeypot field
-    form: Literal["contact_us", "numbersayso_app", "wiztec"] = "contact_us"
+    form: Literal["contact_us", "numbersayso_app", "wiztec", "soulmate_sketch"] = "contact_us"
     details: Optional[AppDetails] = None  # NumberSaySo app only
     wiztec: Optional[WizTecDetails] = None  # WizTec page only
+    sketch: Optional[SketchDetails] = None  # Soulmate Sketch page only
     attribution: Optional[Attribution] = None
 
     @field_validator("name", "phone", mode="before")
@@ -154,6 +178,8 @@ async def submit_lead(body: ContactLead, repo: LeadsRepo = Depends(get_leads_rep
         row["admin_notes"] = (body.details or AppDetails()).note()
     elif body.form == "wiztec":
         row["admin_notes"] = (body.wiztec or WizTecDetails()).note()
+    elif body.form == "soulmate_sketch":
+        row["admin_notes"] = (body.sketch or SketchDetails()).note()
     lead = await run_in_threadpool(repo.create, row)
     log_event(_log, "contact lead received", {"lead_id": lead["id"], "form": body.form, "channel": row.get("channel", "")})
     return {"received": True, "id": lead["id"]}
