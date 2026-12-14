@@ -1,4 +1,4 @@
-"""Daily jobs: 7-day follow-up, birthday emails, stale-signup cleanup.
+"""Daily jobs: 7-day follow-up, birthday emails, stale-signup cleanup, and the GREKZ daily pulse (owner only).
 
 Every email goes through `send_once`, which claims a unique dedupe key in `email_log` first, so
 the whole run is safe to repeat (cron retries, a manual re-run, overlapping catch-up windows).
@@ -20,6 +20,7 @@ from app.core.email_templates import birthday_email, followup_email
 from app.core.logging_setup import log_event
 from app.core.scheduling import today_sgt
 from app.core.unsubscribe import unsubscribe_headers, unsubscribe_url
+from app.modules.jobs.pulse import make_pulse, pulse_email, pulse_recipients
 from app.modules.jobs.repo import EmailLogRepo, JobsRepo
 from app.modules.unsubscribe.repo import SuppressionRepo
 
@@ -128,9 +129,18 @@ async def run_cleanup(repo: JobsRepo, now: datetime) -> dict:
     return {"deleted": deleted, "failed": failed}
 
 
+async def run_pulse(insights, log: EmailLogRepo, now: datetime) -> dict:
+    """GREKZ daily pulse (totals only) to the owner's own address(es). Once per Singapore day."""
+    p = await make_pulse(insights, now)
+    stats = new_stats()
+    for to in pulse_recipients():
+        await send_once(log, f"grekz-pulse:{p['date']}:{to.lower()}", "grekz-pulse", to, lambda: pulse_email(p), stats)
+    return stats
+
+
 async def run_daily(
     repo: JobsRepo, log: EmailLogRepo, suppressions: SuppressionRepo, now: datetime | None = None, budget_seconds: float | None = None,
-    admin=None,
+    admin=None, insights=None,
 ) -> dict:
     now = now or datetime.now(timezone.utc)
     started = time.monotonic()
@@ -145,6 +155,8 @@ async def run_daily(
         from app.modules.admin.newsletter import resume_stalled
 
         jobs.append(("newsletters", lambda: resume_stalled(admin, log, suppressions, deadline)))
+    if insights is not None and pulse_recipients():
+        jobs.append(("grekz_pulse", lambda: run_pulse(insights, log, now)))
     for name, job in jobs:
         try:
             result[name] = await job()
