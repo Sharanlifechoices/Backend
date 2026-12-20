@@ -82,6 +82,14 @@ class Settings(BaseSettings):
     telnyx_public_key: str = Field(default="", validation_alias="TELNYX_PUBLIC_KEY")
     whatsapp_hash_key: str = Field(default="", validation_alias="WHATSAPP_HASH_KEY")  # optional; OTP_SECRET is used if empty
 
+    # Cloudinary signed uploads for admin pictures (Gallery, Retreat photos). When both are set the admin
+    # panel asks this API for a short-lived signature, so the public "unsigned" upload preset can be switched
+    # off in Cloudinary and strangers can no longer upload into the account. Empty = old unsigned uploads.
+    cloudinary_cloud_name: str = Field(default="dbb5nj0ht", validation_alias="CLOUDINARY_CLOUD_NAME")
+    cloudinary_api_key: str = Field(default="", validation_alias="CLOUDINARY_API_KEY")
+    cloudinary_api_secret: str = Field(default="", validation_alias="CLOUDINARY_API_SECRET")
+    cloudinary_upload_folder: str = Field(default="lifechoices-admin", validation_alias="CLOUDINARY_UPLOAD_FOLDER")
+
     # Logging
     log_level: str = "INFO"
     log_file: str = "logs/api.log"  # empty string disables the rotating file handler

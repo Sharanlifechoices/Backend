@@ -2,6 +2,7 @@
 
 FastAPI backend for the My LifeChoices store (frontend repo: `Sharanlifechoices/Frontend`).
 Supabase (Postgres + auth), Resend for email, Razorpay for payments. Deployed on Render.
+Whole-system map (junctions, guards, fallbacks, how a change goes live): [docs/ECOSYSTEM.md](docs/ECOSYSTEM.md).
 
 ## Run locally
 
