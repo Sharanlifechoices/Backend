@@ -1,5 +1,7 @@
 # My LifeChoices API
 
+**How everything fits together (front, back, services, build road):** [docs/ECOSYSTEM.md](docs/ECOSYSTEM.md)
+
 FastAPI backend for the My LifeChoices store (frontend repo: `Sharanlifechoices/Frontend`).
 Supabase (Postgres + auth), Resend for email, Razorpay for payments. Deployed on Render.
 
