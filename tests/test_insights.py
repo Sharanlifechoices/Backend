@@ -302,6 +302,18 @@ def test_wiztec_lead_keeps_its_own_consent_and_a_note(leads):
     assert row["attribution"]["campaign"] == "wiztec" and "dob" in row and row["dob"] is None
 
 
+def test_tarot_game_lead_keeps_its_own_consent_and_a_note(leads):
+    body = {"name": "Maria", "email": "maria@example.com", "dob": "1966-10-20", "contact_consent": True, "form": "tarot_app",
+            "tarot": {"number": 7, "birth_card": 7, "question": "  What about my   new business? "}}
+    assert leads.post("/contact-leads", json=body).status_code == 201
+    row = leads.repo.rows[0]
+    assert row["form"] == "tarot_app" and row["consent_text"].endswith("about my tarot reading.")
+    assert row["admin_notes"] == ("From the Tarot with Baba Ji game: downloaded the reading PDF, number 7, birth card 7, "
+                                  "question: What about my new business?.")
+    bad = {**body, "tarot": {"number": 12}}
+    assert leads.post("/contact-leads", json=bad).status_code == 422
+
+
 def test_wiztec_leads_and_campaigns_are_counted():
     r = rows()
     r["leads"] = r["leads"] + [{"id": "l2", "created_at": ago(1), "status": "new", "form": "wiztec", "campaign": "wiztec"}]
