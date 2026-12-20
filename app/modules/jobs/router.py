@@ -36,5 +36,5 @@ async def daily(
     suppressions: SuppressionRepo = Depends(get_suppression_repo), admin: AdminRepo = Depends(get_admin_repo),
     insights: InsightsRepo = Depends(get_insights_repo),
 ):
-    """Birthday emails, 7-day follow-ups, stale-signup cleanup and the GREKZ pulse. Safe to call repeatedly."""
+    """Birthday emails, 7-day follow-ups, stale-signup cleanup, the Grekz Bots and the GREKZ pulse. Safe to call repeatedly."""
     return await run_daily(repo, log, suppressions, admin=admin, insights=insights)
