@@ -180,19 +180,20 @@ Never in the frontend: book or course file addresses, admin secrets, or any key 
 8. After a merge: project memory, this map (if a station, journey or junction changed), the `my-lifechoices-operations` skill and GREKZ Studio are updated, so the whole team stays in step.
 9. Undo: any merge can be reversed with a new PR; Vercel and Render can also roll back to the previous deploy from their dashboards.
 
-## 8. Open items (20 Dec 2026; Backend #10, book email + Monday report, merged that day and stays off until its Render settings are on)
+## 8. Open items (20 Dec 2026)
 
-- Backend PR 15 and Frontend PR 61 (security headers, hidden API map, owner-only actions, signed uploads, React Router update): ready, waiting for Sharan's yes.
+Merged on 20 Dec: Backend #10 (book email + Monday report, off until its Render settings are on) and security stage 1 (Backend #15, Frontend #61).
+
+- Signed picture uploads: put `CLOUDINARY_API_KEY` / `CLOUDINARY_API_SECRET` on Render, then set the Cloudinary preset to Signed.
 - Make both repos private; turn on Dependabot alerts and security updates.
 - Change reused/weak passwords on the 8 key accounts and add authenticator sign-in.
-- Decide: free reading app chapters in full or previews; merge PR 59 (bot blocking) after PR 61.
+- Decide: free reading app chapters in full or previews; merge PR 59 (bot blocking), now that PR 61 is in.
 - Check the Supabase plan's backups, or keep a weekly export.
 
 ### Pull requests waiting (none of these is live until merged)
 
 | Repo | PR | What it does |
 |---|---|---|
-| Frontend | #61 + Backend #15 | Security stage 1: safety headers, hidden API map, owner-only user changes, signed picture uploads |
 | Frontend | #59 | Keep AI robots out and mark the site as ours |
 | Frontend | #60 + Backend #14 | Soulmate Sketch page and its leads |
 | Frontend | #26 | Numerology: spinning flat earth with the 9 planets and zodiac |
