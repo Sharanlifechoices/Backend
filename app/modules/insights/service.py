@@ -25,6 +25,8 @@ EMAIL_LABELS = {
     "otp-signup": "Sign-up codes",
     "otp-reset": "Password reset codes",
     "otp-admin": "Admin sign-in codes",
+    "grekz-book": "Grekz Book (free reading follow-up)",
+    "grekz-report": "Grekz Monday report",
 }
 # email_log rows whose kind starts with this are markers, not emails (the daily job's "I ran" line).
 MARKER_PREFIX = "job-"
