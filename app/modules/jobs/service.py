@@ -1,4 +1,4 @@
-"""Daily jobs: 7-day follow-up, birthday emails, stale-signup cleanup.
+"""Daily jobs: 7-day follow-up, birthday emails, stale-signup cleanup, and the Grekz Bots (book email, Monday report).
 
 Every email goes through `send_once`, which claims a unique dedupe key in `email_log` first, so
 the whole run is safe to repeat (cron retries, a manual re-run, overlapping catch-up windows).
@@ -20,6 +20,7 @@ from app.core.email_templates import birthday_email, followup_email
 from app.core.logging_setup import log_event
 from app.core.scheduling import today_sgt
 from app.core.unsubscribe import unsubscribe_headers, unsubscribe_url
+from app.modules.jobs import grekz
 from app.modules.jobs.repo import EmailLogRepo, JobsRepo
 from app.modules.unsubscribe.repo import SuppressionRepo
 
@@ -130,7 +131,7 @@ async def run_cleanup(repo: JobsRepo, now: datetime) -> dict:
 
 async def run_daily(
     repo: JobsRepo, log: EmailLogRepo, suppressions: SuppressionRepo, now: datetime | None = None, budget_seconds: float | None = None,
-    admin=None,
+    admin=None, insights=None,
 ) -> dict:
     now = now or datetime.now(timezone.utc)
     started = time.monotonic()
@@ -140,7 +141,14 @@ async def run_daily(
         ("birthdays", lambda: run_birthdays(repo, log, suppressions, today_sgt(), deadline)),
         ("followups", lambda: run_followups(repo, log, suppressions, now, deadline)),
         ("cleanup", lambda: run_cleanup(repo, now)),
+        ("grekz_book", lambda: grekz.run_book_emails(repo, log, suppressions, now, deadline, send_once)),
     ]
+    if insights is not None:
+        from app.modules.insights import ga4
+        from app.modules.insights.router import build_insights
+
+        jobs.append(("grekz_report", lambda: grekz.run_weekly_report(insights, log, today_sgt(), deadline, send_once,
+                                                                     build_insights, ga4.fetch, now)))
     if admin is not None:  # finish any newsletter whose background send was cut off by a restart
         from app.modules.admin.newsletter import resume_stalled
 

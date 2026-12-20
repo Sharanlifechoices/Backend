@@ -84,6 +84,25 @@ class JobsRepo:
             .lt("created_at", _iso(cutoff)).execute().data
         )
 
+    def reading_leads_between(self, since: datetime, until: datetime) -> list[dict]:
+        """Free-reading-app leads (contact consent ticked) with a date of birth, for the Grekz Book email."""
+        return (
+            self._db.table("contact_leads").select("id, name, email, dob, created_at")
+            .eq("form", "numbersayso_app").eq("contact_consent", True).not_.is_("dob", "null")
+            .gte("created_at", _iso(since)).lte("created_at", _iso(until)).execute().data
+        )
+
+    def owned_book_ids(self, emails: list[str]) -> set[tuple[str, str]]:
+        """(email, item_id) for every book these people have already paid for."""
+        wanted = sorted({e for e in emails if e})
+        if not wanted:
+            return set()
+        rows = (
+            self._db.table("orders").select("email, order_items(item_id)")
+            .eq("status", "paid").in_("email", wanted).execute().data
+        )
+        return {((r.get("email") or "").lower(), i.get("item_id") or "") for r in rows for i in r.get("order_items") or []}
+
     def delete_user(self, user_id: str) -> None:
         self._db.auth.admin.delete_user(user_id)
 
