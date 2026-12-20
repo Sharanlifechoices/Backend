@@ -180,7 +180,7 @@ Never in the frontend: book or course file addresses, admin secrets, or any key 
 8. After a merge: project memory, this map (if a station, journey or junction changed), the `my-lifechoices-operations` skill and GREKZ Studio are updated, so the whole team stays in step.
 9. Undo: any merge can be reversed with a new PR; Vercel and Render can also roll back to the previous deploy from their dashboards.
 
-## 8. Open items (20 Dec 2026)
+## 8. Open items (20 Dec 2026; Backend #10, book email + Monday report, merged that day and stays off until its Render settings are on)
 
 - Backend PR 15 and Frontend PR 61 (security headers, hidden API map, owner-only actions, signed uploads, React Router update): ready, waiting for Sharan's yes.
 - Make both repos private; turn on Dependabot alerts and security updates.
@@ -198,7 +198,6 @@ Never in the frontend: book or course file addresses, admin secrets, or any key 
 | Frontend | #26 | Numerology: spinning flat earth with the 9 planets and zodiac |
 | Frontend | #34 + Backend #12 | Mira on WhatsApp |
 | Backend | #13 | GREKZ daily pulse email (feeds the pulse reader) |
-| Backend | #10 | Book email after a free reading, and the Monday report |
 | Backend | #9 | Email the team when someone uses Contact Us |
 
 ## 9. When something looks wrong
