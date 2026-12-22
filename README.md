@@ -27,6 +27,10 @@ See `.env.example`. Required: `SUPABASE_URL`, `SUPABASE_ANON_KEY`, `SUPABASE_SER
 `OTP_SECRET`, `ADMIN_SECRET`, `JOBS_SECRET` (generate with `python -c "import secrets; print(secrets.token_urlsafe(48))"`).
 Payments: `RAZORPAY_KEY_ID`, `RAZORPAY_KEY_SECRET`, `RAZORPAY_WEBHOOK_SECRET`. Email: `EMAIL_MODE=resend`, `RESEND_API_KEY`,
 `RESEND_FROM_EMAIL`. `FRONTEND_URL` / `EXTRA_CORS_ORIGIN` control CORS; `PUBLIC_API_URL` is used in email links.
+GREKZ daily pulse (optional, owner only): `GREKZ_PULSE_EMAILS` (comma-separated; empty = off). The daily job then emails
+a totals-only summary (subject "GREKZ daily pulse - <date>": last 24 hours and 7 days of contacts, leads, paid orders and
+sales, visitors, WhatsApp counts, what is waiting) once per Singapore day; the owner's private GREKZ Eye reads it from Gmail.
+
 Insights tab (optional): `GA4_PROPERTY_ID` + `GA4_SERVICE_ACCOUNT_JSON` (a Viewer service account on the GA4 property,
 Analytics Data API enabled) for visitor numbers; `ELEVENLABS_API_KEY` (read-only) for Mira's conversations
 (`ELEVENLABS_AGENT_ID` defaults to Mira's public agent id); `TELNYX_PUBLIC_KEY` for WhatsApp chats (Telnyx
