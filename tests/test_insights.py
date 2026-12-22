@@ -302,6 +302,17 @@ def test_wiztec_lead_keeps_its_own_consent_and_a_note(leads):
     assert row["attribution"]["campaign"] == "wiztec" and "dob" in row and row["dob"] is None
 
 
+def test_soulmate_sketch_lead_keeps_its_own_consent_and_numbers(leads):
+    body = {"name": "Maya", "email": "maya@example.com", "dob": "1985-02-14", "contact_consent": True, "form": "soulmate_sketch",
+            "sketch": {"number": 3, "soulmate_number": 3, "drawn_to": "man"}}
+    assert leads.post("/contact-leads", json=body).status_code == 201
+    row = leads.repo.rows[0]
+    assert row["form"] == "soulmate_sketch" and "about my soulmate sketch" in row["consent_text"]
+    assert row["admin_notes"] == "From the Soulmate Sketch page, their number 3, soulmate number 3, drawn to a man."
+    bad = {**body, "sketch": {"number": 12}}
+    assert leads.post("/contact-leads", json=bad).status_code == 422
+
+
 def test_wiztec_leads_and_campaigns_are_counted():
     r = rows()
     r["leads"] = r["leads"] + [{"id": "l2", "created_at": ago(1), "status": "new", "form": "wiztec", "campaign": "wiztec"}]
