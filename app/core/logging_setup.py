@@ -29,6 +29,16 @@ _SENSITIVE_SUBSTRINGS = (
 _SENSITIVE_EXACT = {"code", "pin", "key"}
 REDACTED = "***REDACTED***"
 _BEARER_RE = re.compile(r"(?i)bearer\s+[A-Za-z0-9._\-]+")
+_EMAIL_RE = re.compile(r"([A-Za-z0-9._%+\-]{1,2})[A-Za-z0-9._%+\-]*@([A-Za-z0-9.\-]+)")
+
+
+def keep_personal_details_out() -> bool:
+    """Production logs never hold customers' details: bodies are not logged and email addresses are masked."""
+    return settings.env == "production"
+
+
+def mask_emails(text: str) -> str:
+    return _EMAIL_RE.sub(r"\1***@\2", text)
 
 
 def _is_sensitive(key: str) -> bool:
@@ -49,15 +59,20 @@ def redact(value: Any, *, _depth: int = 0) -> Any:
         return [redact(v, _depth=_depth + 1) for v in value[:50]]
     if isinstance(value, str):
         value = _BEARER_RE.sub("Bearer " + REDACTED, value)
+        if keep_personal_details_out():
+            value = mask_emails(value)
         limit = settings.log_body_max_chars
         return value if len(value) <= limit else value[:limit] + f"...<+{len(value) - limit} chars>"
     return value
 
 
 def redact_text_body(raw: bytes, content_type: str = "") -> Any:
-    """Parse a body as JSON when possible (then redact), otherwise return a truncated string."""
+    """Parse a body as JSON when possible (then redact), otherwise return a truncated string.
+    In production the content is dropped: bodies carry names, phones, birth dates and messages."""
     if not raw:
         return None
+    if keep_personal_details_out():
+        return "<not logged in production>"
     text = raw.decode("utf-8", errors="replace")
     if "json" in content_type.lower() or text.lstrip().startswith(("{", "[")):
         try:
