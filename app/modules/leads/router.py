@@ -60,6 +60,7 @@ class AppDetails(BaseModel):
     birth_time: str = Field("", max_length=10)
     birth_place: str = Field("", max_length=120)
     preferred_slot: str = Field("", max_length=80)
+    twin: Optional[bool] = None  # "Are you a twin?" (optional; twins differ by birth time, Sharan 2026-12-23)
 
     @field_validator("country", "birth_time", "birth_place", "preferred_slot", mode="before")
     @classmethod
@@ -79,6 +80,8 @@ class AppDetails(BaseModel):
             parts.append(f"born at {self.birth_time}")
         if self.birth_place:
             parts.append(f"in {self.birth_place}")
+        if self.twin is not None:
+            parts.append(f"twin: {'yes' if self.twin else 'no'}")
         return ", ".join(parts) + "."
 
 
@@ -106,6 +109,8 @@ class TarotDetails(BaseModel):
     action: Literal["pdf"] = "pdf"
     number: Optional[int] = Field(None, ge=1, le=9)
     birth_card: Optional[int] = Field(None, ge=0, le=21)
+    birth_time: str = Field("", pattern=r"^$|^([01]?\d|2[0-3]):[0-5]\d$")  # hh:mm, optional
+    twin: Optional[bool] = None  # "Are you a twin?" (optional; twins differ by birth time, Sharan 2026-12-23)
     question: str = Field("", max_length=200)
 
     @field_validator("question", mode="before")
@@ -113,12 +118,21 @@ class TarotDetails(BaseModel):
     def _strip(cls, v):
         return " ".join(v.split())[:200] if isinstance(v, str) else v
 
+    @field_validator("birth_time", mode="before")
+    @classmethod
+    def _strip_time(cls, v):
+        return v.strip() if isinstance(v, str) else v
+
     def note(self) -> str:
         parts = ["From the Tarot with Baba Ji game: downloaded the reading PDF"]
         if self.number:
             parts.append(f"number {self.number}")
         if self.birth_card is not None:
             parts.append(f"birth card {self.birth_card}")
+        if self.birth_time:
+            parts.append(f"born at {self.birth_time}")
+        if self.twin is not None:
+            parts.append(f"twin: {'yes' if self.twin else 'no'}")
         if self.question:
             parts.append(f"question: {self.question}")
         return ", ".join(parts) + "."

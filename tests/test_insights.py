@@ -314,6 +314,19 @@ def test_tarot_game_lead_keeps_its_own_consent_and_a_note(leads):
     assert leads.post("/contact-leads", json=bad).status_code == 422
 
 
+def test_twin_answer_and_birth_time_go_into_the_lead_note(leads):
+    body = {"name": "Maria", "email": "maria@example.com", "dob": "1966-10-20", "contact_consent": True, "form": "tarot_app",
+            "tarot": {"number": 7, "birth_card": 7, "birth_time": "07:45", "twin": True}}
+    assert leads.post("/contact-leads", json=body).status_code == 201
+    assert leads.repo.rows[0]["admin_notes"] == ("From the Tarot with Baba Ji game: downloaded the reading PDF, number 7, "
+                                                 "birth card 7, born at 07:45, twin: yes.")
+    assert leads.post("/contact-leads", json={**body, "tarot": {"birth_time": "25:99"}}).status_code == 422
+    app = {"name": "Li", "email": "li@example.com", "dob": "1990-01-02", "contact_consent": True, "form": "numbersayso_app",
+           "details": {"number": 3, "birth_time": "06:10", "twin": False}}
+    assert leads.post("/contact-leads", json=app).status_code == 201
+    assert leads.repo.rows[-1]["admin_notes"].endswith("born at 06:10, twin: no.")
+
+
 def test_wiztec_leads_and_campaigns_are_counted():
     r = rows()
     r["leads"] = r["leads"] + [{"id": "l2", "created_at": ago(1), "status": "new", "form": "wiztec", "campaign": "wiztec"}]
