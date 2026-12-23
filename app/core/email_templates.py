@@ -187,8 +187,8 @@ def purchase_email(name: str, items: list[dict], total_label: str, receipt: dict
     if any(b.get("pdf_url") for b in books):
         links += (
             f'<p style="font-size:12px;color:#8a87a6">For your security, {"these links work" if many else "this link works"} '
-            f"for {DOWNLOAD_LINK_DAYS} days. After that, sign in at {escape(SITE_LABEL)} and open My purchases on your "
-            "profile for a fresh one.</p>"
+            f"for {DOWNLOAD_LINK_DAYS} days. After that, sign in at {escape(SITE_LABEL)} (or create an account with "
+            "this same email address) and open My purchases on your profile for a fresh one.</p>"
         )
     ready = (
         "**Your copies are ready -** here are your one-time, non-editable download links. They're yours alone, so save them somewhere safe once you've claimed them:"

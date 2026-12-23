@@ -45,8 +45,8 @@ def _page(title: str, message: str, status_code: int) -> HTMLResponse:
 
 
 _EXPIRED = ("This download link has expired",
-            "For your security, download links only work for a limited time. Sign in and open My purchases on your profile "
-            "for a fresh link. If you need help, just reply to your order email.")
+            "For your security, download links only work for a limited time. Sign in (or create an account with the "
+            "email you bought with) and open My purchases on your profile for a fresh link. If you need help, just reply to your order email.")
 _INVALID = ("This download link is not valid",
             "The link looks incomplete or was changed. Please use the link from your order email, or sign in and open "
             "My purchases on your profile.")

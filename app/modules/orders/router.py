@@ -7,12 +7,13 @@ from __future__ import annotations
 
 import json
 import logging
+from dataclasses import dataclass
 from datetime import date, timedelta
 from typing import Optional
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request, status
 from fastapi.concurrency import run_in_threadpool
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, EmailStr, Field, field_validator
 
 from app.core.attribution import Attribution, attribution_fields
 from app.core.config import settings
@@ -22,6 +23,7 @@ from app.core.rate_limit import rate_limit
 from app.core.scheduling import BOOKING_WINDOW_DAYS, SLOTS, today_sgt
 from app.modules.auth.backend import AuthBackend, get_backend
 from app.modules.auth.dependencies import CurrentUser, get_current_user
+from app.modules.auth.schemas import clean_phone
 from app.modules.cart.repo import CartRepo, get_cart_repo
 from app.modules.cart.router import warm_catalog
 from app.modules.cart.rules import check_line
@@ -49,6 +51,41 @@ class SessionCheckout(CheckoutMeta):
     preferred_time: str = Field(max_length=16)
 
 
+class GuestLine(BaseModel):
+    item_id: str = Field(min_length=1, max_length=64)
+    preferred_date: Optional[date] = None
+    preferred_time: Optional[str] = Field(default=None, max_length=16)
+
+
+class GuestCheckout(CheckoutMeta):
+    """Buying without an account: the browser sends which items it wants, never what they cost."""
+
+    email: EmailStr
+    full_name: str = Field(default="", max_length=80)
+    phone: str = Field(default="", max_length=30)
+    items: list[GuestLine] = Field(max_length=30)
+
+    _v_phone = field_validator("phone")(clean_phone)
+
+    @field_validator("email")
+    @classmethod
+    def _lower(cls, v: str) -> str:
+        return v.lower()
+
+    @field_validator("full_name")
+    @classmethod
+    def _strip_name(cls, v: str) -> str:
+        return " ".join(v.split())
+
+
+@dataclass
+class Buyer:
+    email: str
+    name: str = ""
+    phone: str = ""
+    user_id: Optional[str] = None  # None = guest; the order joins their account when they prove the email is theirs
+
+
 class VerifyRequest(BaseModel):
     razorpay_order_id: str = Field(min_length=1, max_length=64)
     razorpay_payment_id: str = Field(min_length=1, max_length=64)
@@ -64,9 +101,17 @@ def _order_item(line: dict, item: dict) -> dict:
     }
 
 
+async def _account_buyer(user: CurrentUser, backend: AuthBackend) -> Buyer:
+    profile = await run_in_threadpool(backend.profile_by_id, user.id) or {}
+    email = user.email or profile.get("email")
+    if not email:
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, detail="Your account has no email address")
+    return Buyer(email=email, name=profile.get("full_name", ""), phone=profile.get("phone", ""), user_id=user.id)
+
+
 async def _start_checkout(
-    user: CurrentUser, lines: list[dict], source: str, catalog: CatalogRepo,
-    repo: OrdersRepo, backend: AuthBackend, razorpay: RazorpayClient, attribution: Optional[Attribution] = None,
+    buyer: Buyer, lines: list[dict], source: str, catalog: CatalogRepo,
+    repo: OrdersRepo, razorpay: RazorpayClient, attribution: Optional[Attribution] = None,
 ) -> dict:
     if not lines:
         raise HTTPException(status.HTTP_400_BAD_REQUEST, detail="Your cart is empty")
@@ -88,32 +133,28 @@ async def _start_checkout(
         if any(i["preferred_time"] in unavailable for i in items if i["preferred_date"] == day):
             raise HTTPException(status.HTTP_409_CONFLICT, detail=f"That time on {day} is no longer available. Please pick another.")
 
-    profile = await run_in_threadpool(backend.profile_by_id, user.id) or {}
-    email = user.email or profile.get("email")
-    if not email:
-        raise HTTPException(status.HTTP_400_BAD_REQUEST, detail="Your account has no email address")
     total, currency = sum(i["price_minor"] for i in items), items[0]["currency"]
 
     order = await run_in_threadpool(
         repo.create,
         {
-            "user_id": user.id, "email": email, "customer_name": profile.get("full_name", ""), "phone": profile.get("phone", ""),
+            "user_id": buyer.user_id, "email": buyer.email, "customer_name": buyer.name, "phone": buyer.phone,
             "source": source, "total_minor": total, "currency": currency, **attribution_fields(attribution),
         },
         items,
     )
     try:
-        remote = await razorpay.create_order(total, currency, order["id"], {"order_id": order["id"], "user_id": user.id})
+        remote = await razorpay.create_order(total, currency, order["id"], {"order_id": order["id"], "user_id": buyer.user_id or "guest"})
     except RazorpayError as exc:
         await run_in_threadpool(repo.mark_failed, order["id"])
         log_event(_log, "razorpay order creation failed", {"order_id": order["id"], "error": str(exc)}, level=logging.ERROR)
         raise HTTPException(status.HTTP_502_BAD_GATEWAY, detail="Payments are unavailable right now. Please try again shortly.")
     await run_in_threadpool(repo.attach_razorpay_order, order["id"], remote["id"])
-    log_event(_log, "checkout started", {"order_id": order["id"], "razorpay_order_id": remote["id"], "total_minor": total, "lines": len(items)})
+    log_event(_log, "checkout started", {"order_id": order["id"], "razorpay_order_id": remote["id"], "total_minor": total, "lines": len(items), "guest": buyer.user_id is None})
     return {
         "order_id": order["id"], "razorpay_order_id": remote["id"], "key_id": settings.razorpay_key_id,
         "amount": total, "currency": currency,
-        "prefill": {"name": profile.get("full_name", ""), "email": email, "contact": profile.get("phone", "")},
+        "prefill": {"name": buyer.name, "email": buyer.email, "contact": buyer.phone},
     }
 
 
@@ -126,7 +167,7 @@ async def checkout(
 ):
     """Pay for everything currently in the server-side cart."""
     lines = await run_in_threadpool(cart.lines, user.id)
-    return await _start_checkout(user, lines, "cart", catalog, repo, backend, razorpay, body.attribution if body else None)
+    return await _start_checkout(await _account_buyer(user, backend), lines, "cart", catalog, repo, razorpay, body.attribution if body else None)
 
 
 @router.post("/checkout/session", dependencies=[Depends(rate_limit("checkout", 20, 600))])
@@ -140,7 +181,20 @@ async def checkout_session(
     if item is None or not item["requires_schedule"]:
         raise HTTPException(status.HTTP_400_BAD_REQUEST, detail="Please choose a session to book")
     line = {"item_id": body.item_id, "preferred_date": body.preferred_date, "preferred_time": body.preferred_time}
-    return await _start_checkout(user, [line], "direct", catalog, repo, backend, razorpay, body.attribution)
+    return await _start_checkout(await _account_buyer(user, backend), [line], "direct", catalog, repo, razorpay, body.attribution)
+
+
+@router.post("/checkout/guest", dependencies=[Depends(rate_limit("checkout", 20, 600))])
+async def checkout_guest(
+    body: GuestCheckout, catalog: CatalogRepo = Depends(warm_catalog), repo: OrdersRepo = Depends(get_orders_repo),
+    razorpay: RazorpayClient = Depends(get_razorpay),
+):
+    """Pay with just an email. Never says whether that email already has an account."""
+    lines = list({(i.item_id, i.preferred_date, i.preferred_time): i.model_dump() for i in body.items}.values())
+    if len(body.full_name) < 2 and any((catalog.get(i["item_id"]) or {}).get("requires_schedule") for i in lines):
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, detail="Please add your name so we know who the session is for")
+    buyer = Buyer(email=body.email, name=body.full_name, phone=body.phone)
+    return await _start_checkout(buyer, lines, "cart", catalog, repo, razorpay, body.attribution)
 
 
 def _order_view(order: dict, items: list[dict], catalog: CatalogRepo | None = None) -> dict:
@@ -163,19 +217,32 @@ def _order_view(order: dict, items: list[dict], catalog: CatalogRepo | None = No
     return view
 
 
-@router.post("/checkout/verify", dependencies=[Depends(rate_limit("checkout-verify", 30, 600))])
-async def verify_payment(
-    body: VerifyRequest, user: CurrentUser = Depends(get_current_user),
-    catalog: CatalogRepo = Depends(warm_catalog), repo: OrdersRepo = Depends(get_orders_repo),
-):
+async def _settle(body: VerifyRequest, owner: Optional[str], catalog: CatalogRepo, repo: OrdersRepo) -> dict:
+    """`owner` is the signed-in user's id, or None for a guest; each can only settle their own kind of order."""
     order = await run_in_threadpool(repo.by_razorpay_id, body.razorpay_order_id)
-    if order is None or order.get("user_id") != user.id:
+    if order is None or order.get("user_id") != owner:
         raise HTTPException(status.HTTP_404_NOT_FOUND, detail="Order not found")
     if not rzp.verify_payment_signature(body.razorpay_order_id, body.razorpay_payment_id, body.razorpay_signature):
         log_event(_log, "payment signature rejected", {"order_id": order["id"]}, level=logging.WARNING)
         raise HTTPException(status.HTTP_400_BAD_REQUEST, detail="Payment verification failed")
     paid = await fulfil_paid_order(repo, catalog, body.razorpay_order_id, body.razorpay_payment_id)
     return _order_view(paid, paid["items"], catalog)
+
+
+@router.post("/checkout/verify", dependencies=[Depends(rate_limit("checkout-verify", 30, 600))])
+async def verify_payment(
+    body: VerifyRequest, user: CurrentUser = Depends(get_current_user),
+    catalog: CatalogRepo = Depends(warm_catalog), repo: OrdersRepo = Depends(get_orders_repo),
+):
+    return await _settle(body, user.id, catalog, repo)
+
+
+@router.post("/checkout/guest/verify", dependencies=[Depends(rate_limit("checkout-verify", 30, 600))])
+async def verify_guest_payment(
+    body: VerifyRequest, catalog: CatalogRepo = Depends(warm_catalog), repo: OrdersRepo = Depends(get_orders_repo),
+):
+    """Razorpay's signature proves the caller made this payment, so no sign-in is needed. Account orders still give 404."""
+    return await _settle(body, None, catalog, repo)
 
 
 @router.post("/webhooks/razorpay")

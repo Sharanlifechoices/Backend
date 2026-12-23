@@ -66,6 +66,16 @@ def _raise_otp(exc: OtpError) -> None:
     raise HTTPException(status.HTTP_400_BAD_REQUEST, detail=_OTP_MESSAGES.get(exc.kind, "Invalid code"))
 
 
+async def _link_guest_orders(orders: OrdersRepo, user_id: str, email: str) -> None:
+    """Attach purchases made as a guest (or migrated from the old site). The email must be proven first; never blocks."""
+    try:
+        linked = await run_in_threadpool(orders.link_guest_orders, user_id, email)
+        if linked:
+            log_event(_log, "guest orders linked", {"user_id": user_id, "count": linked})
+    except Exception:
+        log_event(_log, "guest order linking failed (ignored)", {"user_id": user_id}, level=logging.ERROR)
+
+
 # --- signup -----------------------------------------------------------------------------
 @router.post("/signup", status_code=202, dependencies=[Depends(rate_limit("signup", 10, 3600))])
 async def signup(
@@ -124,12 +134,7 @@ async def verify_otp(
         raise HTTPException(status.HTTP_400_BAD_REQUEST, detail=_OTP_MESSAGES["invalid_or_expired"])
 
     await run_in_threadpool(backend.confirm_email, profile["user_id"])
-    try:  # attach purchases made as a guest (or migrated from the old site) to the new account
-        linked = await run_in_threadpool(orders.link_guest_orders, profile["user_id"], body.email)
-        if linked:
-            log_event(_log, "guest orders linked", {"user_id": profile["user_id"], "count": linked})
-    except Exception:
-        log_event(_log, "guest order linking failed (ignored)", {"user_id": profile["user_id"]}, level=logging.ERROR)
+    await _link_guest_orders(orders, profile["user_id"], body.email)
     try:
         subject, html = welcome_email(profile.get("full_name", ""))
         await send_email(to=body.email, subject=subject, html=html, kind="welcome")
@@ -140,7 +145,9 @@ async def verify_otp(
 
 # --- login / session --------------------------------------------------------------------
 @router.post("/login", dependencies=[Depends(rate_limit("login", 30, 900))])
-async def login(body: LoginRequest, backend: AuthBackend = Depends(get_backend)):
+async def login(
+    body: LoginRequest, backend: AuthBackend = Depends(get_backend), orders: OrdersRepo = Depends(get_orders_repo),
+):
     check_key(f"login:email:{body.email}", 10, 900)
     try:
         session = await run_in_threadpool(backend.login, body.email, body.password)
@@ -148,7 +155,9 @@ async def login(body: LoginRequest, backend: AuthBackend = Depends(get_backend))
         raise HTTPException(status.HTTP_403_FORBIDDEN, detail="email_not_verified")
     except be.InvalidCredentials:
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, detail="Invalid email or password")
-    profile = await run_in_threadpool(backend.profile_by_id, session.pop("user_id"))
+    user_id = session.pop("user_id")
+    await _link_guest_orders(orders, user_id, body.email)  # an account holder may have bought without signing in
+    profile = await run_in_threadpool(backend.profile_by_id, user_id)
     return {**session, "user": _public_profile(profile)}
 
 
