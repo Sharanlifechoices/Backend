@@ -51,7 +51,8 @@ Each junction has a check in code and a guard from the Kavach team 1-9 (the secu
 - **Signed picture upload not set up yet** -> admin uploads fall back to the old unsigned Cloudinary preset. Remove the fallback once `CLOUDINARY_API_KEY` / `CLOUDINARY_API_SECRET` are on Render and the preset is set to Signed.
 - **Email not configured** -> `EMAIL_MODE=mock` writes emails to the log instead of sending.
 - **GA4, ElevenLabs or Telnyx keys missing** -> the Insights cards say "not connected yet"; nothing else breaks.
-- **Guest cart** -> kept in the browser until sign-in, then merged on the server.
+- **Guest cart** -> kept in the browser until it is paid for, or until sign-in, then merged on the server.
+- **Guest checkout** -> a buyer without an account pays with just an email (`/checkout/guest`). The order waits without an owner and joins their account when they sign up or sign in with that email.
 
 ## 4. How a change travels (the workflow manual)
 

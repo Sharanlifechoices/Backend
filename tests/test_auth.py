@@ -360,6 +360,17 @@ def test_verifying_email_links_guest_orders_and_survives_linking_failure(ctx, or
     assert client.post("/auth/verify-otp", json={"email": "second@example.com", "code": codes[1]}).status_code == 200
 
 
+def test_only_a_successful_sign_in_links_guest_orders(ctx, orders_repo):
+    client, backend, store, clock, codes = ctx
+    client.post("/auth/signup", json=GOOD)
+    client.post("/auth/verify-otp", json={"email": GOOD["email"], "code": codes[0]})
+    orders_repo.linked.clear()
+    assert client.post("/auth/login", json={"email": GOOD["email"], "password": "Wrong-pass-1!"}).status_code == 401
+    assert orders_repo.linked == []
+    assert client.post("/auth/login", json={"email": GOOD["email"], "password": GOOD["password"]}).status_code == 200
+    assert [e for _, e in orders_repo.linked] == [GOOD["email"].lower()]
+
+
 def test_forgot_password_for_an_unverified_signup_gets_no_code(ctx):
     client, backend, store, clock, codes = ctx
     client.post("/auth/signup", json=GOOD)  # signed up but never entered the code

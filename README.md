@@ -40,7 +40,7 @@ it restarts the "new contacts" count), and that webhook's bodies are never logge
 |---|---|
 | Auth | `POST /auth/signup, /resend-otp, /verify-otp, /login, /refresh, /logout, /forgot-password, /reset-password`, `GET/PATCH /me` |
 | Catalog and cart | `GET /catalog`, `POST /cart/recommendations`, `GET/POST/PATCH/DELETE /cart…`, `POST /cart/merge` |
-| Orders | `POST /checkout`, `/checkout/session`, `/checkout/verify`, `/webhooks/razorpay`, `GET /orders`, `GET /availability?date=` |
+| Orders | `POST /checkout`, `/checkout/session`, `/checkout/verify`, `/checkout/guest`, `/checkout/guest/verify`, `/webhooks/razorpay`, `GET /orders`, `GET /availability?date=` |
 | Downloads | `GET /downloads/{order_item_id}?exp=&sig=` (signed, expiring; redirects a paid buyer to a 5-minute storage link) |
 | Retreat enquiries | `POST /retreat-enquiries` (website form: saves, thanks the guest, emails `RETREAT_NOTIFY_EMAILS`); admin `GET/POST /admin/retreat-enquiries`, `GET/PATCH /admin/retreat-enquiries/{id}` (status new/replied/booked/closed, notes; POST logs WhatsApp/email/phone enquiries, later Mira/Make) |
 | Contact Us leads | `POST /contact-leads` (floating Contact Us form, the free reading app `numbersayso_app` and the WizTec page `wiztec`: saves the person with consent, then the site opens WhatsApp); admin `GET /admin/contact-leads`, `PATCH /admin/contact-leads/{id}` |
@@ -56,6 +56,10 @@ utm tags, referrer host, landing path; nothing personal). It is stored as `chann
 before that migration runs the rows are saved without it. Every email the site sends is written to `email_log`
 (the daily jobs and newsletters keep their own rows). The order email ends with a receipt (number `ML-xxxxxxxx`,
 date, Razorpay payment reference, each item, total).
+
+Guest checkout: `/checkout/guest` takes an email, an optional name and phone, and the item ids (a name is required for a
+session). The order has no `user_id` until the buyer proves the email is theirs (sign-up code or sign-in); then
+`link_guest_orders` moves it, and its bookings, to the account.
 
 Payments: the server computes the price and creates the Razorpay order; `/checkout/verify` checks the signature and the
 webhook is a safety net. Both go through one idempotent routine, so replays never double-book or double-email.

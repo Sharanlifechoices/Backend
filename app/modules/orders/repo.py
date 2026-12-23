@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from datetime import datetime, timezone
 from typing import Optional
 from uuid import UUID
@@ -113,10 +114,14 @@ class OrdersRepo:
 
     # -- accounts ---------------------------------------------------------------------
     def link_guest_orders(self, user_id: str, email: str) -> int:
+        """Only call this once the person has proved the email is theirs (code or sign-in)."""
+        exact = re.sub(r"([\\%_*])", r"\\\1", email)  # ilike ignores case; "_", "%" or "*" in an address must not match others
         rows = (
             self._db.table("orders").update({"user_id": user_id})
-            .is_("user_id", "null").ilike("email", email).execute().data
+            .is_("user_id", "null").ilike("email", exact).execute().data
         )
+        if rows:  # sessions booked as a guest move to the account too
+            self._db.table("bookings").update({"user_id": user_id}).is_("user_id", "null").ilike("email", exact).execute()
         return len(rows)
 
     # -- availability -----------------------------------------------------------------
