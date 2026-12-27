@@ -73,6 +73,10 @@ async def build_insights(repo: InsightsRepo, days: int, now: datetime) -> dict:
                      **({k: ga.get(k) for k in ("wiztec_visits", "wiztec_visitors")} if ga.get("configured") and "error" not in ga else {}),
                      **({"pitch_plays": ga["events"].get("wiztec_pitch_play", 0),
                          "whatsapp_clicks": ga["events"].get("wiztec_whatsapp_click", 0)} if ga.get("events") else {})}
+    out["tarot"] = {"leads": out["kpis"]["tarot_leads"]["value"],
+                    **({"visits": ga.get("tarot_visits")} if ga.get("configured") and "error" not in ga else {}),
+                    **({"readings": ga["events"].get("tarot_reading", 0),
+                        "buy_book": ga["events"].get("tarot_buy_book", 0)} if ga.get("events") else {})}
     out["health"] = summarise_health(ga=ga, mira=m, whatsapp=out["whatsapp"], **out.pop("_health"))
     out["generated_at"] = now.isoformat()
     return out

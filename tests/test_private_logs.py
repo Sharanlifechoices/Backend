@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import sys
 
 import httpx
 import pytest
@@ -80,3 +81,26 @@ def test_event_emails_are_masked_only_in_production(production, caplog, monkeypa
     assert json.loads(_text(caplog))["data"]["email"] == "as***@example.com"
     monkeypatch.setattr(settings, "env", "development")
     assert redact({"email": PERSON["email"]})["email"] == PERSON["email"]
+
+
+def _failure() -> logging.LogRecord:
+    class DatabaseError(Exception):
+        code = "23505"
+
+    try:
+        try:
+            raise ValueError(f"bad value {PERSON['name']}")
+        except ValueError as exc:
+            raise DatabaseError(f"cannot save {PERSON}") from exc
+    except DatabaseError:
+        return logging.getLogger("t").makeRecord("t", logging.ERROR, __file__, 1, "failed for %s", (PERSON["email"],), sys.exc_info())
+
+
+def test_error_logs_keep_the_place_and_type_but_not_the_text(production, monkeypatch):
+    line = JsonFormatter().format(_failure())
+    for detail in DETAILS:
+        assert detail not in line
+    exc = json.loads(line)["exc"]
+    assert "DatabaseError (code 23505)" in exc and "ValueError" in exc and "test_private_logs.py" in exc
+    monkeypatch.setattr(settings, "env", "development")
+    assert PERSON["name"] in JsonFormatter().format(_failure())

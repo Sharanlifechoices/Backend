@@ -25,7 +25,8 @@ TOKEN_URL = "https://oauth2.googleapis.com/token"
 SCOPE = "https://www.googleapis.com/auth/analytics.readonly"
 API = "https://analyticsdata.googleapis.com/v1beta/properties/{pid}:runReport"
 EVENTS = ("numbersayso_reading", "numbersayso_buy_book", "whatsapp_click", "email_click", "generate_lead", "sign_up", "newsletter_signup",
-          "add_to_cart", "begin_checkout", "purchase", "wiztec_pitch_play", "wiztec_whatsapp_click", "karmic_calculate")
+          "add_to_cart", "begin_checkout", "purchase", "wiztec_pitch_play", "wiztec_whatsapp_click", "karmic_calculate",
+          "tarot_reading", "tarot_buy_book")
 # Pages that count as "the shop" for campaign reporting (any language prefix).
 SHOP_PAGES = r"/(shop|books|courses)(/|$)"
 CACHE_SECONDS = 1800
@@ -118,6 +119,9 @@ async def fetch(days: int) -> dict:
                 wiztec = await _report(client, token, {"dateRanges": rng, "dimensions": [{"name": "pagePath"}],
                                                        "metrics": [{"name": "screenPageViews"}, {"name": "activeUsers"}],
                                                        "dimensionFilter": {"filter": {"fieldName": "pagePath", "stringFilter": {"matchType": "CONTAINS", "value": "/wiztec"}}}})
+                tarot = await _report(client, token, {"dateRanges": rng, "dimensions": [{"name": "pagePath"}],
+                                                      "metrics": [{"name": "screenPageViews"}, {"name": "activeUsers"}],
+                                                      "dimensionFilter": {"filter": {"fieldName": "pagePath", "stringFilter": {"matchType": "CONTAINS", "value": "tarot"}}}})
                 campaigns = await _report(client, token, {"dateRanges": rng, "dimensions": [{"name": "sessionCampaignName"}],
                                                           "metrics": [{"name": "sessions"}], "limit": 25,
                                                           "orderBys": [{"metric": {"metricName": "sessions"}, "desc": True}]})
@@ -126,7 +130,7 @@ async def fetch(days: int) -> dict:
                                                      "dimensionFilter": {"filter": {"fieldName": "pagePath", "stringFilter": {"matchType": "PARTIAL_REGEXP", "value": SHOP_PAGES}}}})
             except Exception as exc:
                 log_event(_log, "ga4 extra report failed", {"error": str(exc)[:200]}, level=logging.WARNING)
-                wiztec, campaigns, shop = [], [], []
+                wiztec, tarot, campaigns, shop = [], [], [], []
     except Exception as exc:
         log_event(_log, "ga4 report failed", {"error": str(exc)[:200]}, level=logging.WARNING)
         return {"configured": True, "error": "Google Analytics did not answer. Check the property id and that the service account is a Viewer."}
@@ -141,6 +145,8 @@ async def fetch(days: int) -> dict:
         # /wiztec page views and (roughly, summed over language versions) visitors
         "wiztec_visits": sum(int(r["m"][0]) for r in wiztec),
         "wiztec_visitors": sum(int(r["m"][1]) for r in wiztec),
+        # /tarot and /free-tarot page views (any language), excluding the course page /courses/tarot
+        "tarot_visits": sum(int(r["m"][0]) for r in tarot if "/courses/" not in r["d"][0]),
         "campaigns": campaign_rows(campaigns, shop),
     }
     _cache[days] = (time.time() + CACHE_SECONDS, out)
