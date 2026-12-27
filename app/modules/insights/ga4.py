@@ -25,7 +25,7 @@ TOKEN_URL = "https://oauth2.googleapis.com/token"
 SCOPE = "https://www.googleapis.com/auth/analytics.readonly"
 API = "https://analyticsdata.googleapis.com/v1beta/properties/{pid}:runReport"
 EVENTS = ("numbersayso_reading", "numbersayso_buy_book", "whatsapp_click", "email_click", "generate_lead", "sign_up", "newsletter_signup",
-          "add_to_cart", "begin_checkout", "purchase", "wiztec_pitch_play", "wiztec_whatsapp_click")
+          "add_to_cart", "begin_checkout", "purchase", "wiztec_pitch_play", "wiztec_whatsapp_click", "karmic_calculate")
 # Pages that count as "the shop" for campaign reporting (any language prefix).
 SHOP_PAGES = r"/(shop|books|courses)(/|$)"
 CACHE_SECONDS = 1800

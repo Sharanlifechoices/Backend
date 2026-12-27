@@ -52,6 +52,10 @@ class Settings(BaseSettings):
     # Emergency switch: true keeps the shared ADMIN_SECRET working even after an owner has signed in personally.
     admin_shared_secret_fallback: bool = Field(default=False, validation_alias="ADMIN_SHARED_SECRET_FALLBACK")
     jobs_secret: str = Field(default="", validation_alias="JOBS_SECRET")
+    # Grekz Bots (see app/modules/jobs/grekz.py). The book email stays off until Sharan approves the sample.
+    grekz_book_emails: bool = Field(default=False, validation_alias="GREKZ_BOOK_EMAILS")
+    # Who gets the Monday report (comma-separated). Empty = no report.
+    grekz_report_emails: str = Field(default="", validation_alias="GREKZ_REPORT_EMAILS")
     # Daily jobs stop starting new sends after this many seconds (cron callers time out around 30s)
     jobs_budget_seconds: float = 25.0
     # Pause between real sends to stay under the Resend rate limit (not applied in mock mode)
@@ -78,6 +82,14 @@ class Settings(BaseSettings):
     telnyx_public_key: str = Field(default="", validation_alias="TELNYX_PUBLIC_KEY")
     whatsapp_hash_key: str = Field(default="", validation_alias="WHATSAPP_HASH_KEY")  # optional; OTP_SECRET is used if empty
 
+    # Cloudinary signed uploads for admin pictures (Gallery, Retreat photos). When both are set the admin
+    # panel asks this API for a short-lived signature, so the public "unsigned" upload preset can be switched
+    # off in Cloudinary and strangers can no longer upload into the account. Empty = old unsigned uploads.
+    cloudinary_cloud_name: str = Field(default="dbb5nj0ht", validation_alias="CLOUDINARY_CLOUD_NAME")
+    cloudinary_api_key: str = Field(default="", validation_alias="CLOUDINARY_API_KEY")
+    cloudinary_api_secret: str = Field(default="", validation_alias="CLOUDINARY_API_SECRET")
+    cloudinary_upload_folder: str = Field(default="lifechoices-admin", validation_alias="CLOUDINARY_UPLOAD_FOLDER")
+
     # Logging
     log_level: str = "INFO"
     log_file: str = "logs/api.log"  # empty string disables the rotating file handler
@@ -96,6 +108,10 @@ class Settings(BaseSettings):
     @property
     def retreat_notify_list(self) -> list[str]:
         return [e.strip() for e in self.retreat_notify_emails.split(",") if e.strip()]
+
+    @property
+    def grekz_report_list(self) -> list[str]:
+        return [e.strip() for e in self.grekz_report_emails.split(",") if e.strip()]
 
     @property
     def resend_from(self) -> str:

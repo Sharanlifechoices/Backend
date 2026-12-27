@@ -176,7 +176,10 @@ def test_owner_manages_the_team_and_removal_takes_effect(c):
     assert c.delete("/admin/team/u-sharan", headers=helper).status_code == 403
     assert c.put("/admin/users/u-sharan/password", json={"password": "Brand-new-pass-7"}, headers=helper).status_code == 403
     assert c.delete("/admin/users/u-sharan", headers=helper).status_code == 403
-    assert c.put("/admin/users/u-buyer/password", json={"password": "Brand-new-pass-7"}, headers=helper).status_code == 200
+    # Customer passwords and account deletion are owner-only (a stolen helper sign-in cannot take over buyers).
+    assert c.put("/admin/users/u-buyer/password", json={"password": "Brand-new-pass-7"}, headers=helper).status_code == 403
+    assert c.delete("/admin/users/u-buyer", headers=helper).status_code == 403
+    assert c.put("/admin/users/u-buyer/password", json={"password": "Brand-new-pass-7"}, headers=owner).status_code == 200
 
     # The owner cannot remove themselves (last owner), but can remove the helper, who is locked out at once.
     assert c.delete("/admin/team/u-sharan", headers=owner).status_code == 409

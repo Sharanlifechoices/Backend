@@ -182,9 +182,10 @@ async def get_user(user_id: str, repo: AdminRepo = Depends(get_admin_repo)):
 @router.put("/users/{user_id}/password")
 async def set_user_password(
     user_id: str, body: PasswordChange, repo: AdminRepo = Depends(get_admin_repo), backend: AuthBackend = Depends(get_backend),
-    who: AdminIdentity = Depends(require_admin), team: Team = Depends(get_team),
+    who: AdminIdentity = Depends(require_owner), team: Team = Depends(get_team),
 ):
-    """Replace a user's password (same policy as signup). Tell the user out-of-band; existing sessions expire on their own."""
+    """Replace a user's password (same policy as signup). Owners only: a stolen admin sign-in must not be able
+    to take over customer accounts. Tell the user out-of-band; existing sessions expire on their own."""
     await _guard_team_account(user_id, who, team)
     if not await run_in_threadpool(repo.get_profile, user_id):
         raise _not_found("User")
@@ -194,12 +195,23 @@ async def set_user_password(
 
 
 @router.delete("/users/{user_id}", status_code=204)
-async def delete_user(user_id: str, repo: AdminRepo = Depends(get_admin_repo), who: AdminIdentity = Depends(require_admin), team: Team = Depends(get_team)):
+async def delete_user(user_id: str, repo: AdminRepo = Depends(get_admin_repo), who: AdminIdentity = Depends(require_owner), team: Team = Depends(get_team)):
+    """Owners only (deleting a customer cannot be undone)."""
     await _guard_team_account(user_id, who, team)
     if not await run_in_threadpool(repo.get_profile, user_id):
         raise _not_found("User")
     await run_in_threadpool(repo.delete_user, user_id)
     log_event(_log, "admin deleted user", {"user_id": user_id})
+
+
+# ---- signed picture uploads (Cloudinary) ------------------------------------------------
+@router.post("/uploads/signature", dependencies=[Depends(rate_limit("admin-upload-sign", 60, 600))])
+async def upload_signature():
+    """A 1-hour Cloudinary upload signature for the admin panel. {"enabled": false} until the keys are set
+    on the server, and the panel then keeps using the old unsigned preset."""
+    from app.core import cloudinary_sign
+
+    return cloudinary_sign.signature() or {"enabled": False}
 
 
 # ---- bookings & availability ----------------------------------------------------------

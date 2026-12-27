@@ -243,7 +243,20 @@ def test_resend_confirmation_sends_the_email_again(ctx, orders_repo):
 
 
 # ---- users ----------------------------------------------------------------------------
-def test_admin_sets_a_password_that_meets_the_policy(ctx):
+@pytest.fixture
+def owner(monkeypatch):
+    """The shared secret acts as an owner only with the emergency switch on: setting passwords and deleting users are owner-only."""
+    monkeypatch.setattr(settings, "admin_shared_secret_fallback", True)
+
+
+def test_setting_passwords_and_deleting_users_is_owner_only(ctx):
+    ctx.repo.profiles["u1"] = {"user_id": "u1", "email": "a@b.c"}
+    put = ctx.put("/admin/users/u1/password", headers=H, json={"password": "NewStr0ng!pass"})
+    assert put.status_code == 403 and put.json()["detail"] != "Forbidden" and ctx.backend.passwords == {}
+    assert ctx.delete("/admin/users/u1", headers=H).status_code == 403 and ctx.repo.deleted_users == []
+
+
+def test_admin_sets_a_password_that_meets_the_policy(ctx, owner):
     ctx.repo.profiles["u1"] = {"user_id": "u1", "email": "a@b.c"}
     weak = ctx.put("/admin/users/u1/password", headers=H, json={"password": "short"})
     assert weak.status_code == 422 and "short" not in weak.text and ctx.backend.passwords == {}
@@ -253,7 +266,7 @@ def test_admin_sets_a_password_that_meets_the_policy(ctx):
     assert ctx.put("/admin/users/ghost/password", headers=H, json={"password": "NewStr0ng!pass"}).status_code == 404
 
 
-def test_user_detail_hides_the_unsubscribe_token_and_delete_works(ctx):
+def test_user_detail_hides_the_unsubscribe_token_and_delete_works(ctx, owner):
     ctx.repo.profiles["u1"] = {"user_id": "u1", "email": "a@b.c", "unsubscribe_token": "secret-token"}
     body = ctx.get("/admin/users/u1", headers=H)
     assert body.status_code == 200 and "secret-token" not in body.text and set(body.json()) == {"user", "orders", "bookings"}
@@ -261,7 +274,7 @@ def test_user_detail_hides_the_unsubscribe_token_and_delete_works(ctx):
     assert ctx.delete("/admin/users/ghost", headers=H).status_code == 404
 
 
-def test_admin_password_never_reaches_the_logs(ctx, caplog):
+def test_admin_password_never_reaches_the_logs(ctx, owner, caplog):
     import logging
 
     ctx.repo.profiles["u1"] = {"user_id": "u1", "email": "a@b.c"}

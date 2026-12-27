@@ -12,6 +12,7 @@ from fastapi.responses import JSONResponse
 from app.core.config import settings
 from app.core.logging_setup import setup_logging
 from app.core.request_logging import RequestLoggingMiddleware
+from app.core.security_headers import SecurityHeadersMiddleware
 from app.modules.auth import router as auth_router
 from app.modules.cart import router as cart_router
 from app.modules.admin import router as admin_router
@@ -32,7 +33,14 @@ _log = logging.getLogger(__name__)
 
 def create_app() -> FastAPI:
     setup_logging()
-    app = FastAPI(title="My LifeChoices API", version="0.1.0")
+    # The interactive API map (/docs, /redoc, /openapi.json) lists every route: useful while building,
+    # a free map for intruders in production, so it is switched off there.
+    hide_map = settings.env == "production"
+    app = FastAPI(
+        title="My LifeChoices API", version="0.1.0",
+        docs_url=None if hide_map else "/docs", redoc_url=None if hide_map else "/redoc",
+        openapi_url=None if hide_map else "/openapi.json",
+    )
 
     # Order matters: the last-added middleware is outermost. Logging wraps CORS so
     # preflight requests and CORS rejections are logged too.
@@ -44,6 +52,7 @@ def create_app() -> FastAPI:
         allow_headers=["*"],
         expose_headers=["X-Request-ID"],
     )
+    app.add_middleware(SecurityHeadersMiddleware, hsts=settings.env == "production")
     app.add_middleware(RequestLoggingMiddleware)
 
     @app.exception_handler(RequestValidationError)
@@ -82,7 +91,7 @@ def create_app() -> FastAPI:
 
     @app.get("/health")
     async def health() -> dict:
-        return {"status": "ok", "env": settings.env, "email_mode": settings.email_mode}
+        return {"status": "ok"}
 
     _log.info("app created (env=%s, email_mode=%s)", settings.env, settings.email_mode)
     if settings.env == "production":

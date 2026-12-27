@@ -57,7 +57,11 @@ def _whatsapp(repo: InsightsRepo, days: int, now: datetime, since2: datetime) ->
 async def insights(days: int = Query(30), repo: InsightsRepo = Depends(get_insights_repo)):
     if days not in (7, 30, 90, 365):
         raise HTTPException(422, detail="days must be 7, 30, 90 or 365")
-    now = datetime.now(timezone.utc)
+    return await build_insights(repo, days, datetime.now(timezone.utc))
+
+
+async def build_insights(repo: InsightsRepo, days: int, now: datetime) -> dict:
+    """The Insights totals; also read by the Grekz Monday report."""
     out, ga, m = await asyncio.gather(run_in_threadpool(_load, repo, days, now), ga4.fetch(days), mira.fetch(days))
     out["ga4"], out["mira"] = ga, m
     if ga.get("visitors") is not None:
