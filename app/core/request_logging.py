@@ -16,6 +16,8 @@ from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from app.core.rate_limit import forwarded_client_ip
 from app.core.logging_setup import (
+    REDACTED,
+    keep_personal_details_out,
     log_event,
     redact,
     redact_headers,
@@ -87,7 +89,7 @@ class RequestLoggingMiddleware:
                 "direction": "incoming_request",
                 "method": scope["method"],
                 "path": scope["path"],
-                "query": redact(dict(_parse_query(scope.get("query_string", b"")))),
+                "query": _loggable_query(scope.get("query_string", b"")),
                 "client_ip": _client_ip(headers, client),
                 "headers": redact_headers(dict(headers)),
             },
@@ -126,6 +128,12 @@ class RequestLoggingMiddleware:
 
 def _ms(started: float) -> float:
     return round((time.perf_counter() - started) * 1000, 1)
+
+
+def _loggable_query(raw: bytes) -> dict:
+    """Production keeps only the parameter names: an admin search such as ?q=<client name> is personal."""
+    query = dict(_parse_query(raw))
+    return {k: REDACTED for k in query} if keep_personal_details_out() else redact(query)
 
 
 def _parse_query(raw: bytes):

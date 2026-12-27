@@ -16,7 +16,8 @@ copy .env.example .env          # then fill it in (see below)
 
 Logs: JSON lines on stdout and `logs/api.log`. Every request, response and outgoing call (Supabase, Resend, Razorpay)
 is logged with a `request_id` (also returned as `X-Request-ID`). Passwords, tokens, signatures, OTP codes and secrets are
-redacted. With `EMAIL_MODE=mock` emails (including OTP codes) are logged instead of sent.
+redacted. In production (`ENV=production`) customers' details stay out of the logs: request, response and outgoing bodies and
+query values are not logged, and email addresses are masked (`ab***@example.com`). With `EMAIL_MODE=mock` emails (including OTP codes) are logged instead of sent.
 
 ## Supabase setup
 Run `supabase/migrations/0001` … `0007` in the SQL editor, in order. In Authentication → Providers → Email, switch
