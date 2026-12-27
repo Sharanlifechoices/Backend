@@ -1,6 +1,6 @@
 """Read-only data access for the Insights tab (service-role client).
 
-Only the columns the charts need are read, and only totals leave the back office: no name, email,
+Only the columns the charts need are read (emails only to count each person once), and only totals leave the back office: no name, email,
 phone or date of birth is ever part of the /admin/insights response.
 """
 
@@ -47,13 +47,13 @@ class InsightsRepo:
     def profiles(self) -> list[dict]:
         """All accounts (for completeness, birthdays and karmic numbers) with the flags the charts need."""
         return self._with_channel(
-            "profiles", "user_id, full_name, phone, dob, email_verified, is_unsubscribed, created_at",
+            "profiles", "user_id, email, full_name, phone, dob, email_verified, is_unsubscribed, created_at",
             lambda q: q.order("created_at"),
         )
 
     def enquiries(self, since: datetime) -> list[dict]:
         return self._with_channel(
-            "retreat_enquiries", "id, created_at, status, source", lambda q: q.gte("created_at", _iso(since)).order("created_at"),
+            "retreat_enquiries", "id, email, created_at, status, source", lambda q: q.gte("created_at", _iso(since)).order("created_at"),
         )
 
     def enquiry_status(self) -> list[dict]:
@@ -61,12 +61,19 @@ class InsightsRepo:
 
     def contact_leads(self, since: Optional[datetime] = None) -> list[dict]:
         def build():
-            q = self._db.table("contact_leads").select("id, created_at, status, dob, channel, form, campaign:attribution->>campaign")
+            q = self._db.table("contact_leads").select("id, email, created_at, status, dob, channel, form, campaign:attribution->>campaign")
             return (q.gte("created_at", _iso(since)) if since else q).order("created_at")
         try:
             return self._all(build)
         except APIError:
             self.has_contact_leads = False
+            return []
+
+    def new_leads(self) -> list[dict]:
+        """Contact Us leads still marked new, with the note that says what a free reading user asked for."""
+        try:
+            return self._all(lambda: self._db.table("contact_leads").select("created_at, status, form, admin_notes").eq("status", "new").order("id"))
+        except APIError:
             return []
 
     # -- money ------------------------------------------------------------------------------

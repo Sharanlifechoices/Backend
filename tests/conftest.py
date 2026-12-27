@@ -133,3 +133,32 @@ def team():
     app.dependency_overrides[get_team] = lambda: t
     yield t
     app.dependency_overrides.pop(get_team, None)
+
+
+class FakePeopleRepo:
+    """The four record lists the People tab joins, plus bookings and emails for one person's card."""
+
+    def __init__(self) -> None:
+        self.rows: dict[str, list[dict]] = {k: [] for k in ("profiles", "leads", "enquiries", "orders")}
+        self.extra: dict[str, list[dict]] = {"bookings": [], "emails": []}
+
+    def everyone(self):
+        return self.rows
+
+    def person(self, key):
+        from app.modules.people.service import person_key
+        return {**{k: [r for r in v if person_key(k, r) == key] for k, v in self.rows.items()}, **self.extra}
+
+    def numbers_for(self, emails):
+        from app.core.dates import karmic
+        from app.modules.people.service import dobs_by_email
+        return {e: karmic(d[0]) for e, d in dobs_by_email(self.rows["profiles"], self.rows["leads"]).items() if e in emails}
+
+
+@pytest.fixture(autouse=True)
+def people_repo():
+    from app.modules.people.repo import get_people_repo
+    repo = FakePeopleRepo()
+    app.dependency_overrides[get_people_repo] = lambda: repo
+    yield repo
+    app.dependency_overrides.pop(get_people_repo, None)
