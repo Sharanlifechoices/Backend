@@ -12,6 +12,7 @@ import logging
 import logging.handlers
 import os
 import re
+import traceback
 from datetime import datetime, timezone
 from typing import Any
 
@@ -90,13 +91,30 @@ def redact_headers(headers: dict[str, str]) -> dict[str, Any]:
     return {k: (REDACTED if _is_sensitive(k) else v) for k, v in headers.items()}
 
 
+def _exception_without_text(exc: BaseException | None, _depth: int = 0) -> str:
+    """Traceback with each error's type and code but not its message, which can quote customer data."""
+    if exc is None or _depth > 8:
+        return ""
+    earlier = exc.__cause__ or (None if exc.__suppress_context__ else exc.__context__)
+    parts = [_exception_without_text(earlier, _depth + 1)]
+    parts.append("".join(traceback.format_tb(exc.__traceback__)))
+    code = getattr(exc, "code", None)
+    shown_code = f" (code {code})" if re.fullmatch(r"[A-Za-z0-9_]{1,20}", str(code or "")) else ""
+    parts.append(f"{type(exc).__module__}.{type(exc).__qualname__}{shown_code}: <message not logged in production>")
+    if isinstance(exc, BaseExceptionGroup):
+        parts += [_exception_without_text(e, _depth + 1) for e in exc.exceptions]
+    return "\n".join(p.rstrip("\n") for p in parts if p)
+
+
 class JsonFormatter(logging.Formatter):
     def format(self, record: logging.LogRecord) -> str:
+        private = keep_personal_details_out()
+        msg = record.getMessage()
         payload: dict[str, Any] = {
             "ts": datetime.now(timezone.utc).isoformat(timespec="milliseconds"),
             "level": record.levelname,
             "logger": record.name,
-            "msg": record.getMessage(),
+            "msg": mask_emails(msg) if private else msg,
             "request_id": request_id_var.get(),
             "user_id": user_id_var.get(),
         }
@@ -104,7 +122,9 @@ class JsonFormatter(logging.Formatter):
         if extra is not None:
             payload["data"] = extra
         if record.exc_info:
-            payload["exc"] = self.formatException(record.exc_info)
+            payload["exc"] = (
+                _exception_without_text(record.exc_info[1]) if private else self.formatException(record.exc_info)
+            )
         return json.dumps(payload, default=str, ensure_ascii=False)
 
 
@@ -130,7 +150,15 @@ def setup_logging() -> None:
     # Our middleware logs requests; silence uvicorn's duplicate access log.
     logging.getLogger("uvicorn.access").disabled = True
     # httpx logs full URLs at INFO; our own hooks log outgoing calls with redaction.
-    logging.getLogger("httpx").setLevel(logging.WARNING)
+    # httpx2 is what newer Starlette test clients use, when it is installed.
+    for name in ("httpx", "httpx2"):
+        logging.getLogger(name).setLevel(logging.WARNING)
+    if keep_personal_details_out():
+        # uvicorn prints crash tracebacks through its own handler: send them through our formatter instead.
+        for name in ("uvicorn", "uvicorn.error"):
+            server_log = logging.getLogger(name)
+            server_log.handlers.clear()
+            server_log.propagate = True
     root._sharan_configured = True  # type: ignore[attr-defined]
 
 
