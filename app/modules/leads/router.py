@@ -1,6 +1,8 @@
 """Contact Us leads: the floating Contact Us form saves the person here, then opens WhatsApp as before.
 The NumberSaySo Guide app (free reading, /free-reading on the website) saves people here too, with form
 "numbersayso_app" and a short readable note of what they did (reading type, number, deeper-reading slot).
+The Tarot with Baba Ji game (/free-tarot, opened from the logo on /tarot) saves people here with form
+"tarot_app" and a short note (their number, birth card and question) when they tick its box for the PDF.
 The WizTec page (/wiztec, AI Design Engineer service) saves business enquiries here with form "wiztec"
 and a note of the business and what they need, before WhatsApp opens.
 
@@ -35,7 +37,11 @@ NUMBERSAYSO_CONSENT_TEXT = ("I agree to share these details with SharanJi Baba, 
                             "by email, phone or WhatsApp about my reading.")
 # Shown next to the required tick box on the WizTec enquiry form (Frontend components/WizTecEnquiry.jsx).
 WIZTEC_CONSENT_TEXT = "I agree that WizTec and My LifeChoices may contact me by email, phone or WhatsApp about my enquiry."
-CONSENT_BY_FORM = {"contact_us": CONTACT_LEAD_CONSENT_TEXT, "numbersayso_app": NUMBERSAYSO_CONSENT_TEXT, "wiztec": WIZTEC_CONSENT_TEXT}
+# Shown next to the tick box in the Tarot with Baba Ji game (Frontend tools/build_tarot.py).
+TAROT_CONSENT_TEXT = ("I agree to share these details with SharanJi Baba, and that My LifeChoices may contact me "
+                      "by email about my tarot reading.")
+CONSENT_BY_FORM = {"contact_us": CONTACT_LEAD_CONSENT_TEXT, "numbersayso_app": NUMBERSAYSO_CONSENT_TEXT,
+                   "wiztec": WIZTEC_CONSENT_TEXT, "tarot_app": TAROT_CONSENT_TEXT}
 APP_ACTIONS = {"pdf": "downloaded the summary PDF", "whatsapp": "sent the reading on WhatsApp",
                "deep_reading": "asked for a deeper reading"}
 
@@ -54,6 +60,7 @@ class AppDetails(BaseModel):
     birth_time: str = Field("", max_length=10)
     birth_place: str = Field("", max_length=120)
     preferred_slot: str = Field("", max_length=80)
+    twin: Optional[bool] = None  # "Are you a twin?" (optional; twins differ by birth time, Sharan 2026-12-23)
 
     @field_validator("country", "birth_time", "birth_place", "preferred_slot", mode="before")
     @classmethod
@@ -73,6 +80,8 @@ class AppDetails(BaseModel):
             parts.append(f"born at {self.birth_time}")
         if self.birth_place:
             parts.append(f"in {self.birth_place}")
+        if self.twin is not None:
+            parts.append(f"twin: {'yes' if self.twin else 'no'}")
         return ", ".join(parts) + "."
 
 
@@ -95,6 +104,40 @@ class WizTecDetails(BaseModel):
         return ". ".join(parts) + "."
 
 
+class TarotDetails(BaseModel):
+    """What the person did in the Tarot with Baba Ji game. Short, plain values only."""
+    action: Literal["pdf"] = "pdf"
+    number: Optional[int] = Field(None, ge=1, le=9)
+    birth_card: Optional[int] = Field(None, ge=0, le=21)
+    birth_time: str = Field("", pattern=r"^$|^([01]?\d|2[0-3]):[0-5]\d$")  # hh:mm, optional
+    twin: Optional[bool] = None  # "Are you a twin?" (optional; twins differ by birth time, Sharan 2026-12-23)
+    question: str = Field("", max_length=200)
+
+    @field_validator("question", mode="before")
+    @classmethod
+    def _strip(cls, v):
+        return " ".join(v.split())[:200] if isinstance(v, str) else v
+
+    @field_validator("birth_time", mode="before")
+    @classmethod
+    def _strip_time(cls, v):
+        return v.strip() if isinstance(v, str) else v
+
+    def note(self) -> str:
+        parts = ["From the Tarot with Baba Ji game: downloaded the reading PDF"]
+        if self.number:
+            parts.append(f"number {self.number}")
+        if self.birth_card is not None:
+            parts.append(f"birth card {self.birth_card}")
+        if self.birth_time:
+            parts.append(f"born at {self.birth_time}")
+        if self.twin is not None:
+            parts.append(f"twin: {'yes' if self.twin else 'no'}")
+        if self.question:
+            parts.append(f"question: {self.question}")
+        return ", ".join(parts) + "."
+
+
 class ContactLead(BaseModel):
     name: str = Field(min_length=1, max_length=120)
     email: EmailStr
@@ -103,9 +146,10 @@ class ContactLead(BaseModel):
     contact_consent: bool
     marketing_consent: bool = False
     company: str = Field("", max_length=200)  # hidden honeypot field
-    form: Literal["contact_us", "numbersayso_app", "wiztec"] = "contact_us"
+    form: Literal["contact_us", "numbersayso_app", "wiztec", "tarot_app"] = "contact_us"
     details: Optional[AppDetails] = None  # NumberSaySo app only
     wiztec: Optional[WizTecDetails] = None  # WizTec page only
+    tarot: Optional[TarotDetails] = None  # Tarot with Baba Ji game only
     attribution: Optional[Attribution] = None
 
     @field_validator("name", "phone", mode="before")
@@ -154,6 +198,8 @@ async def submit_lead(body: ContactLead, repo: LeadsRepo = Depends(get_leads_rep
         row["admin_notes"] = (body.details or AppDetails()).note()
     elif body.form == "wiztec":
         row["admin_notes"] = (body.wiztec or WizTecDetails()).note()
+    elif body.form == "tarot_app":
+        row["admin_notes"] = (body.tarot or TarotDetails()).note()
     lead = await run_in_threadpool(repo.create, row)
     log_event(_log, "contact lead received", {"lead_id": lead["id"], "form": body.form, "channel": row.get("channel", "")})
     return {"received": True, "id": lead["id"]}

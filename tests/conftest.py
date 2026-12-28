@@ -5,6 +5,7 @@ from __future__ import annotations
 import pytest
 
 from app.main import app
+from app.modules.downloads.translations import TranslationError, TranslationStore, get_translations
 from app.modules.orders.repo import get_orders_repo
 
 
@@ -100,6 +101,43 @@ def orders_repo():
     app.dependency_overrides[get_orders_repo] = lambda: repo
     yield repo
     app.dependency_overrides.pop(get_orders_repo, None)
+
+
+class FakeTranslations(TranslationStore):
+    """The real store over an in-memory bucket. `bucket` maps a file name to its size."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.bucket: dict[str, int] = {}
+        self.calls: list[tuple] = []
+        self.down, self.public = False, False
+
+    def put(self, name, size=1000):
+        self.bucket[name] = size
+        self._next_look = 0.0
+
+    def _call(self, method, path, body=None):
+        self.calls.append((method, path, body))
+        if self.down:
+            raise TranslationError("HTTP 500")
+        if path.startswith("/bucket/"):
+            return {"id": "products", "public": self.public}
+        if path.startswith("/object/list/"):
+            return [{"name": n, "metadata": {"size": s}} for n, s in sorted(self.bucket.items())][body["offset"]:][: body["limit"]]
+        if path.startswith("/object/upload/sign/"):
+            return {"url": path + "?token=t"}
+        if path == "/object/move":
+            del self.bucket[body["sourceKey"].rsplit("/", 1)[-1]]
+            return {}
+        raise AssertionError(path)
+
+
+@pytest.fixture(autouse=True)
+def translations():
+    store = FakeTranslations()
+    app.dependency_overrides[get_translations] = lambda: store
+    yield store
+    app.dependency_overrides.pop(get_translations, None)
 
 
 class FakeTeamStore:

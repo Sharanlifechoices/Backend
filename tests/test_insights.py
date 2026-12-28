@@ -302,14 +302,41 @@ def test_wiztec_lead_keeps_its_own_consent_and_a_note(leads):
     assert row["attribution"]["campaign"] == "wiztec" and "dob" in row and row["dob"] is None
 
 
+def test_tarot_game_lead_keeps_its_own_consent_and_a_note(leads):
+    body = {"name": "Maria", "email": "maria@example.com", "dob": "1966-10-20", "contact_consent": True, "form": "tarot_app",
+            "tarot": {"number": 7, "birth_card": 7, "question": "  What about my   new business? "}}
+    assert leads.post("/contact-leads", json=body).status_code == 201
+    row = leads.repo.rows[0]
+    assert row["form"] == "tarot_app" and row["consent_text"].endswith("about my tarot reading.")
+    assert row["admin_notes"] == ("From the Tarot with Baba Ji game: downloaded the reading PDF, number 7, birth card 7, "
+                                  "question: What about my new business?.")
+    bad = {**body, "tarot": {"number": 12}}
+    assert leads.post("/contact-leads", json=bad).status_code == 422
+
+
+def test_twin_answer_and_birth_time_go_into_the_lead_note(leads):
+    body = {"name": "Maria", "email": "maria@example.com", "dob": "1966-10-20", "contact_consent": True, "form": "tarot_app",
+            "tarot": {"number": 7, "birth_card": 7, "birth_time": "07:45", "twin": True}}
+    assert leads.post("/contact-leads", json=body).status_code == 201
+    assert leads.repo.rows[0]["admin_notes"] == ("From the Tarot with Baba Ji game: downloaded the reading PDF, number 7, "
+                                                 "birth card 7, born at 07:45, twin: yes.")
+    assert leads.post("/contact-leads", json={**body, "tarot": {"birth_time": "25:99"}}).status_code == 422
+    app = {"name": "Li", "email": "li@example.com", "dob": "1990-01-02", "contact_consent": True, "form": "numbersayso_app",
+           "details": {"number": 3, "birth_time": "06:10", "twin": False}}
+    assert leads.post("/contact-leads", json=app).status_code == 201
+    assert leads.repo.rows[-1]["admin_notes"].endswith("born at 06:10, twin: no.")
+
+
 def test_wiztec_leads_and_campaigns_are_counted():
     r = rows()
-    r["leads"] = r["leads"] + [{"id": "l2", "created_at": ago(1), "status": "new", "form": "wiztec", "campaign": "wiztec"}]
+    r["leads"] = r["leads"] + [{"id": "l2", "created_at": ago(1), "status": "new", "form": "wiztec", "campaign": "wiztec"},
+                               {"id": "l3", "created_at": ago(1), "status": "new", "form": "tarot_app", "campaign": None}]
     r["profiles"][0]["campaign"] = "NumberSaySo"
     r["orders"][0]["campaign"] = "numbersayso"
     r["email_log"] = r["email_log"] + [{"kind": "job-daily", "status": "sent", "created_at": ago(1)}]
     out = summarise(days=30, now=NOW, **r)
     assert out["kpis"]["wiztec_leads"] == {"value": 1, "previous": 0, "change_pct": None}
+    assert out["kpis"]["tarot_leads"] == {"value": 1, "previous": 0, "change_pct": None}
     assert out["campaigns"]["numbersayso"] == {"campaign": "numbersayso", "contacts": 1, "orders": 1, "sales": {"SGD": 2775}}
     assert out["campaigns"]["wiztec"]["contacts"] == 1
     assert all(e["kind"] != "job-daily" for e in out["emails"])  # the job marker is not an email
@@ -339,7 +366,8 @@ def test_health_lines():
 def test_insights_endpoint_has_campaigns_wiztec_and_health(admin, monkeypatch):
     async def fake_ga(days):
         return {"configured": True, "visitors": 50, "wiztec_visits": 9, "wiztec_visitors": 6,
-                "events": {"wiztec_pitch_play": 3, "wiztec_whatsapp_click": 2}, "campaigns": [{"campaign": "numbersayso", "sessions": 20, "shop_views": 4}]}
+                "tarot_visits": 12,
+                "events": {"wiztec_pitch_play": 3, "wiztec_whatsapp_click": 2, "tarot_reading": 5, "tarot_buy_book": 1}, "campaigns": [{"campaign": "numbersayso", "sessions": 20, "shop_views": 4}]}
 
     async def fake_mira(days):
         return {"configured": False}
@@ -349,6 +377,7 @@ def test_insights_endpoint_has_campaigns_wiztec_and_health(admin, monkeypatch):
     monkeypatch.setattr(settings, "telnyx_public_key", "")
     body = admin.get("/admin/insights?days=30", headers=H).json()
     assert body["wiztec"] == {"leads": 0, "leads_previous": 0, "wiztec_visits": 9, "wiztec_visitors": 6, "pitch_plays": 3, "whatsapp_clicks": 2}
+    assert body["tarot"] == {"leads": 0, "visits": 12, "readings": 5, "buy_book": 1}
     assert body["campaigns"][0]["campaign"] == "numbersayso" and body["campaigns"][0]["visits"] == 20
     assert {x["key"] for x in body["health"]} >= {"daily_job", "emails", "ga4", "mira", "whatsapp"}
     assert "_health" not in body
