@@ -5,6 +5,8 @@ The Tarot with Baba Ji game (/free-tarot, opened from the logo on /tarot) saves 
 "tarot_app" and a short note (their number, birth card and question) when they tick its box for the PDF.
 The WizTec page (/wiztec, AI Design Engineer service) saves business enquiries here with form "wiztec"
 and a note of the business and what they need, before WhatsApp opens.
+The Soulmate Sketch page (/soulmate-sketch, a pencil sketch drawn from the birth date) saves people who
+tick its box with form "soulmate_sketch" and a note of their numbers.
 
 Public:  POST  /contact-leads                (website form; needs the contact tick box)
 Admin:   GET   /admin/contact-leads          (list, filter by status, search, counts)
@@ -37,11 +39,14 @@ NUMBERSAYSO_CONSENT_TEXT = ("I agree to share these details with SharanJi Baba, 
                             "by email, phone or WhatsApp about my reading.")
 # Shown next to the required tick box on the WizTec enquiry form (Frontend components/WizTecEnquiry.jsx).
 WIZTEC_CONSENT_TEXT = "I agree that WizTec and My LifeChoices may contact me by email, phone or WhatsApp about my enquiry."
+# Shown next to the required tick box on the Soulmate Sketch page (Frontend pages/SoulmateSketch.jsx).
+SOULMATE_CONSENT_TEXT = ("I agree to share these details with SharanJi Baba, and that My LifeChoices may contact me "
+                         "by email, phone or WhatsApp about my soulmate sketch.")
 # Shown next to the tick box in the Tarot with Baba Ji game (Frontend tools/build_tarot.py).
 TAROT_CONSENT_TEXT = ("I agree to share these details with SharanJi Baba, and that My LifeChoices may contact me "
                       "by email about my tarot reading.")
 CONSENT_BY_FORM = {"contact_us": CONTACT_LEAD_CONSENT_TEXT, "numbersayso_app": NUMBERSAYSO_CONSENT_TEXT,
-                   "wiztec": WIZTEC_CONSENT_TEXT, "tarot_app": TAROT_CONSENT_TEXT}
+                   "wiztec": WIZTEC_CONSENT_TEXT, "soulmate_sketch": SOULMATE_CONSENT_TEXT, "tarot_app": TAROT_CONSENT_TEXT}
 APP_ACTIONS = {"pdf": "downloaded the summary PDF", "whatsapp": "sent the reading on WhatsApp",
                "deep_reading": "asked for a deeper reading"}
 
@@ -104,6 +109,23 @@ class WizTecDetails(BaseModel):
         return ". ".join(parts) + "."
 
 
+class SketchDetails(BaseModel):
+    """What the person saw on the Soulmate Sketch page. Numbers only; no photo ever reaches the server."""
+    number: Optional[int] = Field(None, ge=1, le=9)
+    soulmate_number: Optional[int] = Field(None, ge=1, le=9)
+    drawn_to: Literal["man", "woman", "any", ""] = ""
+
+    def note(self) -> str:
+        parts = ["From the Soulmate Sketch page"]
+        if self.number:
+            parts.append(f"their number {self.number}")
+        if self.soulmate_number:
+            parts.append(f"soulmate number {self.soulmate_number}")
+        if self.drawn_to:
+            parts.append({"man": "drawn to a man", "woman": "drawn to a woman", "any": "chose surprise me"}[self.drawn_to])
+        return ", ".join(parts) + "."
+
+
 class TarotDetails(BaseModel):
     """What the person did in the Tarot with Baba Ji game. Short, plain values only."""
     action: Literal["pdf"] = "pdf"
@@ -146,10 +168,11 @@ class ContactLead(BaseModel):
     contact_consent: bool
     marketing_consent: bool = False
     company: str = Field("", max_length=200)  # hidden honeypot field
-    form: Literal["contact_us", "numbersayso_app", "wiztec", "tarot_app"] = "contact_us"
+    form: Literal["contact_us", "numbersayso_app", "wiztec", "tarot_app", "soulmate_sketch"] = "contact_us"
     details: Optional[AppDetails] = None  # NumberSaySo app only
     wiztec: Optional[WizTecDetails] = None  # WizTec page only
     tarot: Optional[TarotDetails] = None  # Tarot with Baba Ji game only
+    sketch: Optional[SketchDetails] = None  # Soulmate Sketch page only
     attribution: Optional[Attribution] = None
 
     @field_validator("name", "phone", mode="before")
@@ -200,6 +223,8 @@ async def submit_lead(body: ContactLead, repo: LeadsRepo = Depends(get_leads_rep
         row["admin_notes"] = (body.wiztec or WizTecDetails()).note()
     elif body.form == "tarot_app":
         row["admin_notes"] = (body.tarot or TarotDetails()).note()
+    elif body.form == "soulmate_sketch":
+        row["admin_notes"] = (body.sketch or SketchDetails()).note()
     lead = await run_in_threadpool(repo.create, row)
     log_event(_log, "contact lead received", {"lead_id": lead["id"], "form": body.form, "channel": row.get("channel", "")})
     return {"received": True, "id": lead["id"]}
