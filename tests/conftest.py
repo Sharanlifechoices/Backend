@@ -85,7 +85,10 @@ class FakeOrdersRepo:
 
     def link_guest_orders(self, user_id, email):
         self.linked.append((user_id, email))
-        return 0
+        mine = [o for o in self.orders if o.get("user_id") is None and o.get("email", "").lower() == email.lower()]
+        for o in mine:
+            o["user_id"] = user_id
+        return len(mine)
 
     def unavailable_slots(self, day):
         return sorted(self.blocked.get(day, []))

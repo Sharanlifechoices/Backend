@@ -12,7 +12,7 @@ from app.core.passwords import validate_password
 _PHONE_RE = re.compile(r"^\+?[0-9][0-9 ()\-]{6,19}$")
 
 
-def _clean_phone(value: str) -> str:
+def clean_phone(value: str) -> str:
     value = value.strip()
     if not value:
         return ""  # phone is optional
@@ -46,7 +46,7 @@ class SignUpRequest(_EmailModel):
     attribution: Optional[Attribution] = None  # where they first came from (no personal details)
 
     _v_password = field_validator("password")(validate_password)
-    _v_phone = field_validator("phone")(_clean_phone)
+    _v_phone = field_validator("phone")(clean_phone)
     _v_dob = field_validator("dob")(_check_dob)
 
     @field_validator("full_name")
@@ -93,7 +93,7 @@ class ProfileUpdate(BaseModel):
     @field_validator("phone")
     @classmethod
     def _phone(cls, v: Optional[str]) -> Optional[str]:
-        return _clean_phone(v) if v is not None else v
+        return clean_phone(v) if v is not None else v
 
     @field_validator("dob")
     @classmethod
