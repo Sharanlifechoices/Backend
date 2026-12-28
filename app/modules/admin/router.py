@@ -24,6 +24,7 @@ from app.modules.auth.backend import AuthBackend, get_backend
 from app.modules.cart.router import warm_catalog
 from app.modules.catalog.repo import CatalogRepo, get_catalog_repo
 from app.modules.catalog.types import is_deliverable
+from app.modules.downloads.translations import TranslationError, TranslationStore, get_translations
 from app.modules.jobs.repo import EmailLogRepo, get_email_log
 from app.modules.orders.repo import OrdersRepo, get_orders_repo
 from app.modules.orders.service import send_purchase_confirmation
@@ -157,6 +158,67 @@ async def downloads_secure(catalog: CatalogRepo = Depends(get_catalog_repo)):
     log_event(_log, "downloads secured", {"moved": len(report["moved"]), "failed": len(report["failed"]), "bucket_private": report["bucket_private"]},
               level=logging.ERROR if report["failed"] else logging.INFO)
     return report
+
+
+# ---- translated books and courses -------------------------------------------------------
+_STORAGE_DOWN = HTTPException(status.HTTP_502_BAD_GATEWAY, detail="Could not reach the book storage. Nothing was changed; try again shortly.")
+
+
+class TranslationUpload(BaseModel):
+    item_id: str = Field(min_length=1, max_length=64)
+    lang: Literal["zh", "ja", "es"]
+    ext: Literal["pdf", "zip"]
+
+
+def _deliverable(catalog: CatalogRepo, item_id: str) -> dict:
+    item = catalog.get(item_id)
+    if not item or not is_deliverable(item["type"]):
+        raise _not_found("Book or course")
+    return item
+
+
+@router.get("/translations")
+async def list_translations(catalog: CatalogRepo = Depends(warm_catalog), translations: TranslationStore = Depends(get_translations)):
+    """Which books and courses buyers can download in which language, and since when."""
+    try:
+        files = await run_in_threadpool(translations.refresh)
+    except TranslationError:
+        raise _STORAGE_DOWN
+    return {"items": [
+        {"id": i["id"], "title": i["title"], "subtitle": i.get("subtitle") or "",
+         "files": {t.lang: {"uploaded_at": datetime.fromtimestamp(t.uploaded_at, timezone.utc).isoformat(), "size": t.size}
+                   for t in files.values() if t.item_id == i["id"]}}
+        for i in catalog.all_active() if is_deliverable(i["type"])]}
+
+
+@router.post("/translations/upload-url")
+async def translation_upload_url(body: TranslationUpload, catalog: CatalogRepo = Depends(warm_catalog),
+                                 translations: TranslationStore = Depends(get_translations)):
+    """Where the admin's browser sends one file. Buyers can download it as soon as it has arrived."""
+    _deliverable(catalog, body.item_id)
+    try:
+        url = await run_in_threadpool(translations.upload_url, body.item_id, body.lang, body.ext)
+    except TranslationError as exc:
+        log_event(_log, "translation upload refused", {"item_id": body.item_id, "error": str(exc)}, level=logging.ERROR)
+        if str(exc) == "bucket is public":
+            raise HTTPException(status.HTTP_409_CONFLICT, detail="The book storage is not private. Press Secure book downloads first.")
+        raise _STORAGE_DOWN
+    log_event(_log, "translation upload started", {"item_id": body.item_id, "lang": body.lang})
+    return {"upload_url": url}
+
+
+@router.delete("/translations/{item_id}/{lang}", status_code=204)
+async def withdraw_translation(item_id: str, lang: Literal["zh", "ja", "es"], catalog: CatalogRepo = Depends(warm_catalog),
+                               translations: TranslationStore = Depends(get_translations)):
+    """Stop offering one language. The files are kept in storage, out of buyers' reach."""
+    _deliverable(catalog, item_id)
+    try:
+        moved = await run_in_threadpool(translations.withdraw, item_id, lang)
+    except TranslationError:
+        raise _STORAGE_DOWN
+    if not moved:
+        raise _not_found("Translation")
+    log_event(_log, "translation withdrawn", {"item_id": item_id, "lang": lang, "files": moved})
 
 
 # ---- users ----------------------------------------------------------------------------
