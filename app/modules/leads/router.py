@@ -17,13 +17,14 @@ import logging
 from datetime import date, datetime, timezone
 from typing import Literal, Optional
 
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, BackgroundTasks, Depends, Header, HTTPException, Query, status
 from fastapi.concurrency import run_in_threadpool
 from pydantic import BaseModel, EmailStr, Field, field_validator
 
 from app.core.admin_auth import AdminIdentity, require_admin
 from app.core.attribution import Attribution, attribution_fields
 from app.core.logging_setup import log_event
+from app.core.meta_events import MetaContext, queue_lead
 from app.core.rate_limit import check_key, rate_limit
 from app.modules.enquiries.router import MARKETING_CONSENT_TEXT
 from app.modules.leads.repo import STATUSES, LeadsRepo, get_leads_repo
@@ -151,6 +152,7 @@ class ContactLead(BaseModel):
     wiztec: Optional[WizTecDetails] = None  # WizTec page only
     tarot: Optional[TarotDetails] = None  # Tarot with Baba Ji game only
     attribution: Optional[Attribution] = None
+    meta: Optional[MetaContext] = None  # only after a yes to advertising cookies
 
     @field_validator("name", "phone", mode="before")
     @classmethod
@@ -183,7 +185,9 @@ class LeadUpdate(BaseModel):
 
 
 @public_router.post("/contact-leads", status_code=201, dependencies=[Depends(rate_limit("contact-lead", 10, 3600))])
-async def submit_lead(body: ContactLead, repo: LeadsRepo = Depends(get_leads_repo)):
+async def submit_lead(
+    body: ContactLead, background: BackgroundTasks, repo: LeadsRepo = Depends(get_leads_repo), user_agent: str = Header(""),
+):
     if body.company:
         log_event(_log, "contact lead honeypot", {})
         return {"received": True}
@@ -202,6 +206,7 @@ async def submit_lead(body: ContactLead, repo: LeadsRepo = Depends(get_leads_rep
         row["admin_notes"] = (body.tarot or TarotDetails()).note()
     lead = await run_in_threadpool(repo.create, row)
     log_event(_log, "contact lead received", {"lead_id": lead["id"], "form": body.form, "channel": row.get("channel", "")})
+    queue_lead(background, body.meta, body.form, user_agent)
     return {"received": True, "id": lead["id"]}
 
 

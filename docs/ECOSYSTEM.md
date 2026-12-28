@@ -19,6 +19,8 @@ flowchart LR
   BE -->|email| RS[Resend - domain on Zoho]
   FE -->|admin picture upload, signed| CL[Cloudinary]
   FE --> GA[Google Analytics 4]
+  FE -.->|only after ad consent, off until set up| MT[Meta Pixel]
+  BE -.->|only after ad consent, off until set up| MT
   FE --> EL[ElevenLabs widgets<br/>Mira, Baba Ji]
   WA[WhatsApp via Telnyx] -->|signed webhook, counts only| BE
   CR[Daily timer] -->|X-Jobs-Secret| BE
@@ -51,6 +53,7 @@ Each junction has a check in code and a guard from the Kavach team 1-9 (the secu
 - **Signed picture upload not set up yet** -> admin uploads fall back to the old unsigned Cloudinary preset. Remove the fallback once `CLOUDINARY_API_KEY` / `CLOUDINARY_API_SECRET` are on Render and the preset is set to Signed.
 - **Email not configured** -> `EMAIL_MODE=mock` writes emails to the log instead of sending.
 - **GA4, ElevenLabs or Telnyx keys missing** -> the Insights cards say "not connected yet"; nothing else breaks.
+- **Meta Pixel ID or token missing** -> Meta tracking stays completely off (`VITE_META_PIXEL_ID` on Vercel; `META_PIXEL_ID` + `META_CAPI_TOKEN` on Render). When on, it runs only for visitors who said yes to advertising cookies, and a Meta failure never blocks a form or a payment.
 - **Guest cart** -> kept in the browser until sign-in, then merged on the server.
 
 ## 4. How a change travels (the workflow manual)

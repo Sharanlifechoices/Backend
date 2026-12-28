@@ -14,7 +14,7 @@ import logging
 from datetime import datetime, timezone
 from typing import Literal, Optional
 
-from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, status
+from fastapi import APIRouter, BackgroundTasks, Depends, Header, HTTPException, Query, status
 from fastapi.concurrency import run_in_threadpool
 from pydantic import BaseModel, EmailStr, Field, field_validator, model_validator
 
@@ -24,6 +24,7 @@ from app.core.config import settings
 from app.core.email import send_email
 from app.core.email_templates import retreat_ack_email, retreat_notify_email
 from app.core.logging_setup import log_event
+from app.core.meta_events import MetaContext, queue_lead
 from app.core.rate_limit import check_key, rate_limit
 from app.modules.enquiries.repo import STATUSES, EnquiriesRepo, get_enquiries_repo
 
@@ -79,6 +80,7 @@ class WebsiteEnquiry(EnquiryFields):
     contact_consent: bool
     company: str = Field("", max_length=200)  # hidden honeypot field: real people leave it empty
     attribution: Optional[Attribution] = None  # where they first came from (no personal details)
+    meta: Optional[MetaContext] = None  # only after a yes to advertising cookies
 
     @field_validator("contact_consent")
     @classmethod
@@ -135,7 +137,9 @@ async def _send_emails(repo: EnquiriesRepo, enquiry: dict, acknowledge: bool) ->
 
 # ---- public -------------------------------------------------------------------------------
 @public_router.post("/retreat-enquiries", status_code=201, dependencies=[Depends(rate_limit("retreat-enquiry", 5, 3600))])
-async def submit_enquiry(body: WebsiteEnquiry, background: BackgroundTasks, repo: EnquiriesRepo = Depends(get_enquiries_repo)):
+async def submit_enquiry(
+    body: WebsiteEnquiry, background: BackgroundTasks, repo: EnquiriesRepo = Depends(get_enquiries_repo), user_agent: str = Header(""),
+):
     if body.company:  # a bot filled the hidden field: pretend it worked, save nothing
         log_event(_log, "retreat enquiry honeypot", {})
         return {"received": True}
@@ -146,6 +150,7 @@ async def submit_enquiry(body: WebsiteEnquiry, background: BackgroundTasks, repo
     enquiry = await run_in_threadpool(repo.create, row)
     log_event(_log, "retreat enquiry received", {"enquiry_id": enquiry["id"], "source": "website"})
     background.add_task(_send_emails, repo, enquiry, True)
+    queue_lead(background, body.meta, "retreat", user_agent)
     return {"received": True, "id": enquiry["id"]}
 
 

@@ -82,6 +82,14 @@ class Settings(BaseSettings):
     telnyx_public_key: str = Field(default="", validation_alias="TELNYX_PUBLIC_KEY")
     whatsapp_hash_key: str = Field(default="", validation_alias="WHATSAPP_HASH_KEY")  # optional; OTP_SECRET is used if empty
 
+    # Meta (Facebook / Instagram) Conversions API, see app/core/meta_events.py. Off until the first two are set.
+    # The pixel id is public; the token is a secret and lives only in the host's environment settings.
+    meta_pixel_id: str = Field(default="", validation_alias="META_PIXEL_ID")
+    meta_capi_token: str = Field(default="", validation_alias="META_CAPI_TOKEN")
+    # Only while testing: events then show under Test Events in Events Manager. Empty it before going live.
+    meta_test_event_code: str = Field(default="", validation_alias="META_TEST_EVENT_CODE")
+    meta_api_version: str = Field(default="v26.0", validation_alias="META_API_VERSION")
+
     # Cloudinary signed uploads for admin pictures (Gallery, Retreat photos). When both are set the admin
     # panel asks this API for a short-lived signature, so the public "unsigned" upload preset can be switched
     # off in Cloudinary and strangers can no longer upload into the account. Empty = old unsigned uploads.

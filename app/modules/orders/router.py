@@ -10,7 +10,7 @@ import logging
 from datetime import date, timedelta
 from typing import Optional
 
-from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request, status
+from fastapi import APIRouter, BackgroundTasks, Depends, Header, HTTPException, Query, Request, status
 from fastapi.concurrency import run_in_threadpool
 from pydantic import BaseModel, Field
 
@@ -18,6 +18,7 @@ from app.core.attribution import Attribution, attribution_fields
 from app.core.config import settings
 from app.core.email_templates import BOOK_SUBJECT_SEARCH
 from app.core.logging_setup import log_event
+from app.core.meta_events import MetaContext, queue_purchase
 from app.core.rate_limit import rate_limit
 from app.core.scheduling import BOOKING_WINDOW_DAYS, SLOTS, today_sgt
 from app.modules.auth.backend import AuthBackend, get_backend
@@ -53,6 +54,7 @@ class VerifyRequest(BaseModel):
     razorpay_order_id: str = Field(min_length=1, max_length=64)
     razorpay_payment_id: str = Field(min_length=1, max_length=64)
     razorpay_signature: str = Field(min_length=1, max_length=256)
+    meta: Optional[MetaContext] = None  # only after a yes to advertising cookies
 
 
 def _order_item(line: dict, item: dict) -> dict:
@@ -165,8 +167,9 @@ def _order_view(order: dict, items: list[dict], catalog: CatalogRepo | None = No
 
 @router.post("/checkout/verify", dependencies=[Depends(rate_limit("checkout-verify", 30, 600))])
 async def verify_payment(
-    body: VerifyRequest, user: CurrentUser = Depends(get_current_user),
+    body: VerifyRequest, background: BackgroundTasks, user: CurrentUser = Depends(get_current_user),
     catalog: CatalogRepo = Depends(warm_catalog), repo: OrdersRepo = Depends(get_orders_repo),
+    user_agent: str = Header(""),
 ):
     order = await run_in_threadpool(repo.by_razorpay_id, body.razorpay_order_id)
     if order is None or order.get("user_id") != user.id:
@@ -175,6 +178,7 @@ async def verify_payment(
         log_event(_log, "payment signature rejected", {"order_id": order["id"]}, level=logging.WARNING)
         raise HTTPException(status.HTTP_400_BAD_REQUEST, detail="Payment verification failed")
     paid = await fulfil_paid_order(repo, catalog, body.razorpay_order_id, body.razorpay_payment_id)
+    queue_purchase(background, body.meta, paid, user_agent)
     return _order_view(paid, paid["items"], catalog)
 
 

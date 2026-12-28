@@ -28,6 +28,9 @@ See `.env.example`. Required: `SUPABASE_URL`, `SUPABASE_ANON_KEY`, `SUPABASE_SER
 `OTP_SECRET`, `ADMIN_SECRET`, `JOBS_SECRET` (generate with `python -c "import secrets; print(secrets.token_urlsafe(48))"`).
 Payments: `RAZORPAY_KEY_ID`, `RAZORPAY_KEY_SECRET`, `RAZORPAY_WEBHOOK_SECRET`. Email: `EMAIL_MODE=resend`, `RESEND_API_KEY`,
 `RESEND_FROM_EMAIL`. `FRONTEND_URL` / `EXTRA_CORS_ORIGIN` control CORS; `PUBLIC_API_URL` is used in email links.
+Meta Conversions API (optional, off until set): `META_PIXEL_ID` + `META_CAPI_TOKEN` (secret); `META_TEST_EVENT_CODE` only
+while testing. Sends `Lead` and `Purchase` only for visitors who said yes to advertising cookies, never personal details
+(`app/core/meta_events.py`).
 Insights tab (optional): `GA4_PROPERTY_ID` + `GA4_SERVICE_ACCOUNT_JSON` (a Viewer service account on the GA4 property,
 Analytics Data API enabled) for visitor numbers; `ELEVENLABS_API_KEY` (read-only) for Mira's conversations
 (`ELEVENLABS_AGENT_ID` defaults to Mira's public agent id); `TELNYX_PUBLIC_KEY` for WhatsApp chats (Telnyx
