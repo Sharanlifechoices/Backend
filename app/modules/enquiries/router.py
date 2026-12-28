@@ -26,6 +26,7 @@ from app.core.email_templates import retreat_ack_email, retreat_notify_email
 from app.core.logging_setup import log_event
 from app.core.rate_limit import check_key, rate_limit
 from app.modules.enquiries.repo import STATUSES, EnquiriesRepo, get_enquiries_repo
+from app.modules.people.repo import PeopleRepo, get_people_repo, tag_numbers
 
 _log = logging.getLogger("enquiries")
 
@@ -154,11 +155,11 @@ async def submit_enquiry(body: WebsiteEnquiry, background: BackgroundTasks, repo
 async def list_enquiries(
     status_filter: Optional[Status] = Query(None, alias="status"), q: str = "",
     limit: int = Query(50, ge=1, le=200), offset: int = Query(0, ge=0),
-    repo: EnquiriesRepo = Depends(get_enquiries_repo),
+    repo: EnquiriesRepo = Depends(get_enquiries_repo), people: PeopleRepo = Depends(get_people_repo),
 ):
     rows, total = await run_in_threadpool(repo.list, status_filter, q, limit, offset)
     counts = await run_in_threadpool(repo.counts)
-    return {"enquiries": rows, "total": total, "counts": counts, "statuses": list(STATUSES)}
+    return {"enquiries": await run_in_threadpool(tag_numbers, rows, people), "total": total, "counts": counts, "statuses": list(STATUSES)}
 
 
 @admin_router.post("/retreat-enquiries", status_code=201)
