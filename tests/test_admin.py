@@ -193,6 +193,7 @@ ADMIN_ROUTES = [
     ("GET", "/admin/newsletter/audience"), ("GET", "/admin/newsletters"), ("POST", "/admin/newsletters"), ("GET", "/admin/newsletters/x"),
     ("PUT", "/admin/newsletters/x"), ("DELETE", "/admin/newsletters/x"), ("POST", "/admin/newsletters/x/test"), ("POST", "/admin/newsletters/x/send"),
     ("GET", "/admin/downloads/status"), ("POST", "/admin/downloads/secure"),
+    ("GET", "/admin/translations"), ("POST", "/admin/translations/upload-url"), ("DELETE", "/admin/translations/book-1/zh"),
 ]
 
 
