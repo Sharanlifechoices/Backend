@@ -16,6 +16,7 @@ from app.modules.leads.followup import STEPS, common_status, is_waiting, wants_r
 FORM_LABELS = {
     "contact_us": "Contact Us form", "numbersayso_app": "Free reading app",
     "wiztec": "WizTec business enquiry", "tarot_app": "Free tarot game", "soulmate_sketch": "Soulmate Sketch page",
+    "whatsapp_mira": "WhatsApp (Mira)",
 }
 SOURCE_LABELS = {"website": "website form", "whatsapp": "WhatsApp", "email": "email", "phone": "phone", "mira": "Mira", "make": "Make.com"}
 

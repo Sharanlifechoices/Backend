@@ -30,6 +30,13 @@ class FakeOrdersRepo:
     def _order(self, **match):
         return next((o for o in self.orders if all(o.get(k) == v for k, v in match.items())), None)
 
+    def by_id(self, order_id):
+        o = self._order(id=order_id)
+        return dict(o) if o else None
+
+    def attach_payment_link(self, order_id, link_id):
+        self._order(id=order_id)["razorpay_payment_link_id"] = link_id
+
     def attach_razorpay_order(self, order_id, rzp_id):
         self._order(id=order_id)["razorpay_order_id"] = rzp_id
 

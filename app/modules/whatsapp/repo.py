@@ -9,13 +9,15 @@ class WhatsAppRepo:
     def __init__(self) -> None:
         self._db = get_service_client()
 
-    def save(self, event: dict) -> None:
+    def save(self, event: dict) -> bool:
+        """Returns True for a new event, False for a retry of one we already have."""
         # Retries from Telnyx carry the same event id: ignore them.
-        self._db.table("whatsapp_events").upsert(event, on_conflict="event_id", ignore_duplicates=True).execute()
+        rows = self._db.table("whatsapp_events").upsert(event, on_conflict="event_id", ignore_duplicates=True).execute().data
         if event["direction"] == "in":
             self._db.table("whatsapp_contacts").upsert(
                 {"contact": event["contact"], "first_seen": event["occurred_at"]}, on_conflict="contact", ignore_duplicates=True,
             ).execute()
+        return bool(rows)
 
 
 def get_whatsapp_repo() -> WhatsAppRepo:
