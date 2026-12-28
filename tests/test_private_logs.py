@@ -11,6 +11,7 @@ import httpx
 import pytest
 from fastapi.testclient import TestClient
 
+from app.core import email as email_module
 from app.core.admin_auth import AdminIdentity, require_admin
 from app.core.config import settings
 from app.core.http_logging import async_hooks_for
@@ -38,9 +39,21 @@ class FakeLeads:
 def production(monkeypatch):
     reset_all()
     monkeypatch.setattr(settings, "env", "production")
+    # The live site sends through Resend. Mock mode prints whole emails on purpose, so it is not used here.
+    monkeypatch.setattr(settings, "email_mode", "resend")
+    monkeypatch.setattr(settings, "resend_api_key", "re_test")
+    client, sent = httpx.AsyncClient, []
+
+    def resend(request):
+        sent.append(json.loads(request.content))
+        return httpx.Response(200, json={"id": "email-1"})
+
+    monkeypatch.setattr(email_module.httpx, "AsyncClient", lambda **kw: client(**{"transport": httpx.MockTransport(resend), **kw}))
     app.dependency_overrides[get_leads_repo] = lambda: FakeLeads()
     app.dependency_overrides[require_admin] = lambda: AdminIdentity(via="personal", role="owner", email="owner@example.com")
-    yield TestClient(app)
+    test_client = TestClient(app)
+    test_client.sent = sent
+    yield test_client
     for dep in (get_leads_repo, require_admin):
         app.dependency_overrides.pop(dep, None)
 
@@ -55,6 +68,7 @@ def test_a_lead_and_the_crm_list_leave_no_personal_details_in_the_logs(productio
         listed = production.get("/admin/contact-leads", params={"q": "Asha Verma"})
         assert production.post("/contact-leads", json={**PERSON, "contact_consent": False}).status_code == 422
     assert listed.json()["leads"][0]["email"] == PERSON["email"]  # the CRM itself still shows everything
+    assert PERSON["name"] in production.sent[0]["html"]  # and the team email really went out
     text = _text(caplog)
     assert "<-- 201 POST /contact-leads" in text and "request_bytes" in text  # still useful for finding faults
     for detail in DETAILS:
