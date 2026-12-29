@@ -28,6 +28,7 @@ from app.modules.downloads.translations import TranslationError, TranslationStor
 from app.modules.jobs.repo import EmailLogRepo, get_email_log
 from app.modules.orders.repo import OrdersRepo, get_orders_repo
 from app.modules.orders.service import send_purchase_confirmation
+from app.modules.people.repo import PeopleRepo, get_people_repo, tag_numbers
 from app.modules.unsubscribe.repo import SuppressionRepo, get_suppression_repo
 from app.tools import secure_downloads
 
@@ -227,9 +228,12 @@ class PasswordChange(BaseModel):
 
 
 @router.get("/users")
-async def list_users(q: str = "", limit: int = Page, offset: int = Query(0, ge=0), repo: AdminRepo = Depends(get_admin_repo)):
+async def list_users(
+    q: str = "", limit: int = Page, offset: int = Query(0, ge=0), repo: AdminRepo = Depends(get_admin_repo),
+    people: PeopleRepo = Depends(get_people_repo),
+):
     rows, total = await run_in_threadpool(repo.list_users, q, limit, offset)
-    return {"users": rows, "total": total}
+    return {"users": await run_in_threadpool(tag_numbers, rows, people), "total": total}
 
 
 @router.get("/users/{user_id}")
