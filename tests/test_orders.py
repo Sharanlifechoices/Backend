@@ -327,7 +327,7 @@ from app.modules.downloads import storage as dl_storage  # noqa: E402
 def signed(monkeypatch):
     calls = []
 
-    async def fake_sign(file_ref):
+    async def fake_sign(file_ref, save_as=""):
         calls.append(file_ref)
         return f"https://storage.example/signed?f={file_ref}"
 

@@ -34,6 +34,8 @@ services:
         generateValue: true
       - key: JOBS_SECRET
         generateValue: true
+      - key: GREKZ_PULSE_EMAILS
+        sync: false
       - key: RAZORPAY_KEY_ID
         sync: false
       - key: RAZORPAY_KEY_SECRET

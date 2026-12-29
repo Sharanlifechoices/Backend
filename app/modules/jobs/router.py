@@ -12,6 +12,7 @@ from app.core.config import settings
 from app.core.logging_setup import log_event
 from app.core.rate_limit import check_key, client_ip
 from app.modules.admin.repo import AdminRepo, get_admin_repo
+from app.modules.admin.team import Team, get_team
 from app.modules.insights.repo import InsightsRepo, get_insights_repo
 from app.modules.jobs.repo import EmailLogRepo, JobsRepo, get_email_log, get_jobs_repo
 from app.modules.jobs.service import run_daily
@@ -34,7 +35,7 @@ def require_jobs_secret(request: Request, x_jobs_secret: Annotated[str, Header()
 async def daily(
     repo: JobsRepo = Depends(get_jobs_repo), log: EmailLogRepo = Depends(get_email_log),
     suppressions: SuppressionRepo = Depends(get_suppression_repo), admin: AdminRepo = Depends(get_admin_repo),
-    insights: InsightsRepo = Depends(get_insights_repo),
+    insights: InsightsRepo = Depends(get_insights_repo), team: Team = Depends(get_team),
 ):
-    """Birthday emails, 7-day follow-ups, stale-signup cleanup and the Grekz Bots. Safe to call repeatedly."""
-    return await run_daily(repo, log, suppressions, admin=admin, insights=insights)
+    """Birthday emails, 7-day follow-ups, stale-signup cleanup, the Grekz Bots and the GREKZ pulse. Safe to call repeatedly."""
+    return await run_daily(repo, log, suppressions, admin=admin, insights=insights, team=team)

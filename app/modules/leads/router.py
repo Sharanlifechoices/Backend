@@ -27,7 +27,9 @@ from app.core.logging_setup import log_event
 from app.core.meta_events import MetaContext, queue_lead
 from app.core.rate_limit import check_key, rate_limit
 from app.modules.enquiries.router import MARKETING_CONSENT_TEXT
+from app.modules.leads.followup import APP_ACTIONS
 from app.modules.leads.repo import STATUSES, LeadsRepo, get_leads_repo
+from app.modules.people.repo import PeopleRepo, get_people_repo, tag_numbers
 
 _log = logging.getLogger("leads")
 
@@ -43,8 +45,6 @@ TAROT_CONSENT_TEXT = ("I agree to share these details with SharanJi Baba, and th
                       "by email about my tarot reading.")
 CONSENT_BY_FORM = {"contact_us": CONTACT_LEAD_CONSENT_TEXT, "numbersayso_app": NUMBERSAYSO_CONSENT_TEXT,
                    "wiztec": WIZTEC_CONSENT_TEXT, "tarot_app": TAROT_CONSENT_TEXT}
-APP_ACTIONS = {"pdf": "downloaded the summary PDF", "whatsapp": "sent the reading on WhatsApp",
-               "deep_reading": "asked for a deeper reading"}
 
 Status = Literal["new", "replied", "customer", "closed"]
 
@@ -214,11 +214,11 @@ async def submit_lead(
 async def list_leads(
     status_filter: Optional[Status] = Query(None, alias="status"), q: str = "",
     limit: int = Query(50, ge=1, le=200), offset: int = Query(0, ge=0),
-    repo: LeadsRepo = Depends(get_leads_repo),
+    repo: LeadsRepo = Depends(get_leads_repo), people: PeopleRepo = Depends(get_people_repo),
 ):
     rows, total = await run_in_threadpool(repo.list, status_filter, q, limit, offset)
     counts = await run_in_threadpool(repo.counts)
-    return {"leads": rows, "total": total, "counts": counts, "statuses": list(STATUSES)}
+    return {"leads": await run_in_threadpool(tag_numbers, rows, people), "total": total, "counts": counts, "statuses": list(STATUSES)}
 
 
 @admin_router.patch("/contact-leads/{lead_id}")
