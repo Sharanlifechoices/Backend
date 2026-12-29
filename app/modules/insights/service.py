@@ -10,6 +10,10 @@ from datetime import date, datetime, timedelta, timezone
 from typing import Iterable, Optional
 from zoneinfo import ZoneInfo
 
+from app.core.dates import karmic, parse_ts
+from app.modules.leads.followup import is_waiting
+from app.modules.people.service import dobs_by_email, norm_email
+
 SGT = ZoneInfo("Asia/Singapore")
 
 # email_log kinds → plain labels, in the order the tab lists them
@@ -35,16 +39,6 @@ _NO_CAMPAIGN = {"", "(not set)", "(direct)", "(organic)", "(referral)", "(none)"
 
 # enquiry sources recorded by hand → the same channel labels as the website's first-visit tracking
 _SOURCE_CHANNEL = {"whatsapp": "whatsapp", "email": "email", "phone": "phone", "mira": "mira", "make": "other", "other": "other"}
-
-
-def parse_ts(v) -> Optional[datetime]:
-    if not v:
-        return None
-    try:
-        dt = datetime.fromisoformat(str(v).replace("Z", "+00:00"))
-    except ValueError:
-        return None
-    return dt if dt.tzinfo else dt.replace(tzinfo=timezone.utc)
 
 
 def bucket_kind(days: int) -> str:
@@ -84,17 +78,6 @@ def in_range(rows: Iterable[dict], since: datetime, until: datetime, field: str 
     return out
 
 
-def karmic(dob) -> Optional[int]:
-    s = str(dob or "")
-    if len(s) < 10 or not s[:4].isdigit():
-        return None
-    digits = [int(c) for c in s[:10] if c.isdigit()]
-    n = sum(digits)
-    while n > 9:
-        n = sum(int(c) for c in str(n))
-    return n or None
-
-
 def channel_of(row: dict, kind: str) -> str:
     """The dashboard's channel for one contact. Rows from before tracking started say 'unknown'."""
     ch = (row.get("channel") or "").strip()
@@ -105,6 +88,23 @@ def channel_of(row: dict, kind: str) -> str:
         if mapped:
             return mapped
     return "unknown"
+
+
+def leads_by_number(contacts: list[dict], paid: list[dict], profiles: list[dict], leads: list[dict]) -> dict:
+    """How many different people got in touch, and how many bought, per number 1-9. People are matched by email;
+    those whose date of birth we do not have are counted as unknown."""
+    numbers = {e: karmic(d[0]) for e, d in dobs_by_email(profiles, leads).items()}
+
+    def split(rows: list[dict]) -> Counter:
+        seen: dict[str, Optional[int]] = {}
+        for r in rows:
+            email = norm_email(r.get("email"))
+            key = email or str(r.get("id") or r.get("user_id"))
+            seen[key] = seen.get(key) or numbers.get(email) or karmic(r.get("dob"))
+        return Counter(seen.values())
+    people, buyers = split(contacts), split(paid)
+    return {"numbers": [{"number": n, "people": people[n], "buyers": buyers[n]} for n in range(1, 10)],
+            "unknown": {"people": people[None], "buyers": buyers[None]}}
 
 
 def product_group(line: dict) -> str:
@@ -122,11 +122,11 @@ def _pct_change(now: float, before: float) -> Optional[float]:
 
 def summarise(
     *, days: int, now: datetime, profiles: list[dict], enquiries: list[dict], enquiry_status: list[dict],
-    leads: list[dict], orders: list[dict], email_log: list[dict], newsletters: list[dict],
+    leads: list[dict], orders: list[dict], email_log: list[dict], newsletters: list[dict], new_leads: Iterable[dict] = (),
 ) -> dict:
     """Everything except Google Analytics and Mira, which the router adds when they are connected.
     `enquiries`, `leads`, `orders`, `email_log` and `newsletters` must cover two periods (for the comparison);
-    `profiles` and `enquiry_status` are all-time."""
+    `profiles` and `enquiry_status` are all-time. `new_leads` are the Contact Us leads still marked new."""
     until = now
     since = now - timedelta(days=days)
     prev = since - timedelta(days=days)
@@ -249,7 +249,8 @@ def summarise(
 
     # -- follow-ups ----------------------------------------------------------------------------------
     status_counts = Counter(r.get("status") or "new" for r in enquiry_status)
-    waiting = sum(1 for r in enquiry_status if r.get("status") == "new" and (parse_ts(r.get("created_at")) or now) < now - timedelta(hours=24))
+    waiting = sum(is_waiting(r, now) for r in enquiry_status)
+    leads_waiting = sum(is_waiting(l, now) for l in new_leads)
     lead_status = Counter(l.get("status") or "new" for l in leads)
 
     # -- WizTec (business enquiries from /wiztec) and campaigns ------------------------------------------
@@ -267,6 +268,8 @@ def summarise(
         "free_reading_leads": {"value": sum(1 for l in l_now if l.get("form") == "numbersayso_app"),
                                "previous": sum(1 for l in l_prev if l.get("form") == "numbersayso_app")},
         "wiztec_leads": {"value": wiztec_now, "previous": wiztec_prev},
+        "tarot_leads": {"value": sum(1 for l in l_now if l.get("form") == "tarot_app"),
+                        "previous": sum(1 for l in l_prev if l.get("form") == "tarot_app")},
         "paid_orders": {"value": len(paid_now), "previous": len(paid_prev)},
         "emails": {"sent": sent_now, "failed": failed_now,
                    "previous_sent": sum(1 for r in emails_prev if r.get("status") == "sent")},
@@ -287,10 +290,11 @@ def summarise(
         "sales_series": sales_series,
         "products": products,
         "birthdays": birthdays,
+        "leads_by_number": leads_by_number(p_now + e_now + l_now, paid_now, profiles, leads),
         "emails": emails,
         "newsletter": newsletter,
         "enquiries": {"by_status": {s: status_counts.get(s, 0) for s in ("new", "replied", "booked", "closed")}, "waiting_24h": waiting},
-        "contact_leads": {"by_status": {s: lead_status.get(s, 0) for s in ("new", "replied", "customer", "closed")}},
+        "contact_leads": {"by_status": {s: lead_status.get(s, 0) for s in ("new", "replied", "customer", "closed")}, "waiting_24h": leads_waiting},
         "campaigns": campaigns,
     }
 
@@ -348,9 +352,15 @@ def _latest(rows: Iterable[dict], field: str = "created_at") -> Optional[str]:
     return max(ts).isoformat() if ts else None
 
 
+def _wait(t: timedelta) -> str:
+    hours = int(t.total_seconds() // 3600)
+    return f"{hours} hours" if hours < 48 else f"{hours // 24} days"
+
+
 def summarise_health(
     *, now: datetime, profiles: list[dict], enquiries: list[dict], leads: list[dict], orders: list[dict],
     email_log: list[dict], job_run: Optional[dict], ga: dict, mira: dict, whatsapp: dict, whatsapp_last: Optional[str],
+    new_leads: Iterable[dict] = (),
 ) -> list[dict]:
     """Is every feed still sending data? One line each: state ok / warn / bad / off, a plain sentence and
     the last time data arrived. Rows may cover any period; only the newest matter."""
@@ -380,6 +390,18 @@ def summarise_health(
         add("emails", "Emails", "bad" if failed >= 3 else "warn", f"{failed} failed in the last 7 days. See the Emails card.", last_sent)
     else:
         add("emails", "Emails", "ok", "No failed emails in the last 7 days.", last_sent)
+
+    # Replies: anyone who asked us something and is still marked new after 24 hours.
+    late = {"retreat enquiry": [r for r in enquiries if is_waiting(r, now)], "lead": [r for r in new_leads if is_waiting(r, now)]}
+    n_late = sum(len(v) for v in late.values())
+    if n_late:
+        plural = {"retreat enquiry": "retreat enquiries", "lead": "leads"}
+        parts = " and ".join(f"{len(v)} {k if len(v) == 1 else plural[k]}" for k, v in late.items() if v)
+        oldest = min(parse_ts(r["created_at"]) for v in late.values() for r in v)
+        add("replies", "Replies", "bad", f"{parts} waiting more than 24 hours for an answer. "
+            f"The longest wait is {_wait(now - oldest)}. See the People tab.")
+    else:
+        add("replies", "Replies", "ok", "Nobody has waited more than 24 hours for an answer.")
 
     # Website forms: quiet is possible, but a whole week with nobody at all is worth a look.
     last_contact = _latest(list(profiles) + list(enquiries) + list(leads))

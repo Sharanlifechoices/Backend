@@ -5,6 +5,7 @@ from __future__ import annotations
 import pytest
 
 from app.main import app
+from app.modules.downloads.translations import TranslationError, TranslationStore, get_translations
 from app.modules.orders.repo import get_orders_repo
 
 
@@ -99,6 +100,43 @@ def orders_repo():
     app.dependency_overrides.pop(get_orders_repo, None)
 
 
+class FakeTranslations(TranslationStore):
+    """The real store over an in-memory bucket. `bucket` maps a file name to its size."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.bucket: dict[str, int] = {}
+        self.calls: list[tuple] = []
+        self.down, self.public = False, False
+
+    def put(self, name, size=1000):
+        self.bucket[name] = size
+        self._next_look = 0.0
+
+    def _call(self, method, path, body=None):
+        self.calls.append((method, path, body))
+        if self.down:
+            raise TranslationError("HTTP 500")
+        if path.startswith("/bucket/"):
+            return {"id": "products", "public": self.public}
+        if path.startswith("/object/list/"):
+            return [{"name": n, "metadata": {"size": s}} for n, s in sorted(self.bucket.items())][body["offset"]:][: body["limit"]]
+        if path.startswith("/object/upload/sign/"):
+            return {"url": path + "?token=t"}
+        if path == "/object/move":
+            del self.bucket[body["sourceKey"].rsplit("/", 1)[-1]]
+            return {}
+        raise AssertionError(path)
+
+
+@pytest.fixture(autouse=True)
+def translations():
+    store = FakeTranslations()
+    app.dependency_overrides[get_translations] = lambda: store
+    yield store
+    app.dependency_overrides.pop(get_translations, None)
+
+
 class FakeTeamStore:
     """Admin roles keyed by user id; `accounts` maps email -> user id (the profiles lookup)."""
 
@@ -133,3 +171,32 @@ def team():
     app.dependency_overrides[get_team] = lambda: t
     yield t
     app.dependency_overrides.pop(get_team, None)
+
+
+class FakePeopleRepo:
+    """The four record lists the People tab joins, plus bookings and emails for one person's card."""
+
+    def __init__(self) -> None:
+        self.rows: dict[str, list[dict]] = {k: [] for k in ("profiles", "leads", "enquiries", "orders")}
+        self.extra: dict[str, list[dict]] = {"bookings": [], "emails": []}
+
+    def everyone(self):
+        return self.rows
+
+    def person(self, key):
+        from app.modules.people.service import person_key
+        return {**{k: [r for r in v if person_key(k, r) == key] for k, v in self.rows.items()}, **self.extra}
+
+    def numbers_for(self, emails):
+        from app.core.dates import karmic
+        from app.modules.people.service import dobs_by_email
+        return {e: karmic(d[0]) for e, d in dobs_by_email(self.rows["profiles"], self.rows["leads"]).items() if e in emails}
+
+
+@pytest.fixture(autouse=True)
+def people_repo():
+    from app.modules.people.repo import get_people_repo
+    repo = FakePeopleRepo()
+    app.dependency_overrides[get_people_repo] = lambda: repo
+    yield repo
+    app.dependency_overrides.pop(get_people_repo, None)

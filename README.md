@@ -2,6 +2,7 @@
 
 FastAPI backend for the My LifeChoices store (frontend repo: `Sharanlifechoices/Frontend`).
 Supabase (Postgres + auth), Resend for email, Razorpay for payments. Deployed on Render.
+Whole-system map (junctions, guards, fallbacks, how a change goes live): [docs/ECOSYSTEM.md](docs/ECOSYSTEM.md).
 
 ## Run locally
 
@@ -15,7 +16,8 @@ copy .env.example .env          # then fill it in (see below)
 
 Logs: JSON lines on stdout and `logs/api.log`. Every request, response and outgoing call (Supabase, Resend, Razorpay)
 is logged with a `request_id` (also returned as `X-Request-ID`). Passwords, tokens, signatures, OTP codes and secrets are
-redacted. With `EMAIL_MODE=mock` emails (including OTP codes) are logged instead of sent.
+redacted. In production (`ENV=production`) customers' details stay out of the logs: request, response and outgoing bodies and
+query values are not logged, and email addresses are masked (`ab***@example.com`). Crash logs keep where an error happened and its type and code, not its message. With `EMAIL_MODE=mock` emails (including OTP codes) are logged instead of sent.
 
 ## Supabase setup
 Run `supabase/migrations/0001` … `0007` in the SQL editor, in order. In Authentication → Providers → Email, switch
@@ -44,10 +46,12 @@ it restarts the "new contacts" count), and that webhook's bodies are never logge
 | Auth | `POST /auth/signup, /resend-otp, /verify-otp, /login, /refresh, /logout, /forgot-password, /reset-password`, `GET/PATCH /me` |
 | Catalog and cart | `GET /catalog`, `POST /cart/recommendations`, `GET/POST/PATCH/DELETE /cart…`, `POST /cart/merge` |
 | Orders | `POST /checkout`, `/checkout/session`, `/checkout/verify`, `/webhooks/razorpay`, `GET /orders`, `GET /availability?date=` |
-| Downloads | `GET /downloads/{order_item_id}?exp=&sig=` (signed, expiring; redirects a paid buyer to a 5-minute storage link) |
+| Downloads | `GET /downloads/{order_item_id}?exp=&sig=` (signed, expiring; redirects a paid buyer to a 5-minute storage link; with translations it first asks for the language, `&lang=en\|zh\|ja\|es`) |
+| Book languages | admin `GET /admin/translations`, `POST /admin/translations/upload-url`, `DELETE /admin/translations/{item_id}/{lang}`; `GET /catalog` lists `languages` per book and course |
 | Retreat enquiries | `POST /retreat-enquiries` (website form: saves, thanks the guest, emails `RETREAT_NOTIFY_EMAILS`); admin `GET/POST /admin/retreat-enquiries`, `GET/PATCH /admin/retreat-enquiries/{id}` (status new/replied/booked/closed, notes; POST logs WhatsApp/email/phone enquiries, later Mira/Make) |
 | Contact Us leads | `POST /contact-leads` (floating Contact Us form, the free reading app `numbersayso_app` and the WizTec page `wiztec`: saves the person with consent, then the site opens WhatsApp); admin `GET /admin/contact-leads`, `PATCH /admin/contact-leads/{id}` |
-| Insights | admin `GET /admin/insights?days=7\|30\|90\|365`: totals only (contacts, sources, funnel, completeness, sales, birthdays, karmic numbers, emails, follow-ups, WizTec, campaigns by utm_campaign, a health line per data feed, plus GA4, Mira and WhatsApp when connected). Each `/jobs/daily` run leaves one `email_log` row of kind `job-daily` (not an email) for the health line |
+| People | admin `GET /admin/people?status=&number=&q=` (one card per person: accounts, leads, enquiries and orders joined by email, with their number 1-9, status and a flag when they have waited more than 24 hours) and `GET /admin/people/card?key=` (that person's timeline). Read-only, nothing is copied: status and notes are changed on the lead or enquiry itself. The four steps are the same everywhere (new, replied, customer, closed; retreat enquiries store customer as `booked`) |
+| Insights | admin `GET /admin/insights?days=7\|30\|90\|365`: totals only (contacts, sources, funnel, completeness, sales, birthdays, karmic numbers, leads and buyers by number 1-9, emails, follow-ups (with who has waited over 24 hours), WizTec, campaigns by utm_campaign, a health line per data feed, plus GA4, Mira and WhatsApp when connected). Each `/jobs/daily` run leaves one `email_log` row of kind `job-daily` (not an email) for the health line |
 | Grekz Bots | Inside the daily job: **Grekz Book** emails a free-reading-app lead (consent ticked, has a date of birth) about the book for their own karmic number 3 days after the reading, once per person and number, skipping owners of that book and unsubscribed people (`GREKZ_BOOK_EMAILS=true` to switch on). **Grekz Report** emails `GREKZ_REPORT_EMAILS` on Mondays (Singapore): five headline numbers with week-on-week arrows and up to three yes/no decisions, totals only |
 | Public | `GET /gallery`, `GET/POST /unsubscribe?token=`, `PUT /me/subscription` |
 | Admin sign-in | `GET /admin-login/status`, `POST /admin-login/start` (email + password, emails a code), `POST /admin-login/verify` (code -> admin token) |
@@ -76,6 +80,13 @@ Book and course files live in the `products` Supabase bucket, which should be **
 (checkout success, profile) a 24-hour one, both minted for that buyer's order line. Moving files there and switching
 the bucket to private is `python -m app.tools.secure_downloads` (`--dry-run`, `--apply`, `--make-bucket-private`).
 `PUBLIC_API_URL` must be the live API address, since download links point at it.
+
+### Translations
+A translated copy is a file `translations/<item_id>.<zh|ja|es>.<time>-<random>.<pdf|zip>` in the same private bucket: no
+table and no migration. The newest file per item and language is the one delivered, to past buyers too. Files go in
+through the admin tab "Book languages", which refuses to work while the bucket is public; "Stop offering" moves them to
+`translations-withdrawn/`. One purchase covers every language. The list is cached for 5 minutes; if storage does not
+answer, the shop carries on in English (`app/modules/downloads/translations.py`).
 
 ## Admin access
 Admins are ordinary website accounts with a role (`owner` or `admin`) kept in the account's Supabase `app_metadata`

@@ -42,7 +42,7 @@ def storage_ref(file_ref: str) -> tuple[str, str] | None:
     return None
 
 
-async def signed_file_url(file_ref: str) -> str:
+async def signed_file_url(file_ref: str, save_as: str = "") -> str:
     ref = storage_ref(file_ref)
     if ref is None:
         log_event(_log, "download served from an unprotected file", {"host": httpx.URL(file_ref).host}, level=logging.WARNING)
@@ -59,4 +59,4 @@ async def signed_file_url(file_ref: str) -> str:
         raise StorageError(f"sign failed: HTTP {resp.status_code}")
     signed = resp.json()["signedURL"]
     sep = "&" if "?" in signed else "?"
-    return f"{settings.supabase_url}/storage/v1{signed}{sep}download="  # empty = save under the file's own name
+    return f"{settings.supabase_url}/storage/v1{signed}{sep}download={quote(save_as)}"  # empty = save under the file's own name
