@@ -1,6 +1,7 @@
 """GREKZ daily pulse: one short, totals-only email a day for the owner's private GREKZ Eye.
 
-The daily job sends it to GREKZ_PULSE_EMAILS (empty = off). The owner's GREKZ midnight review reads it
+The daily job sends it to GREKZ_PULSE_EMAILS, or, when that is empty, to the website owner(s) in the admin
+team ("off" switches it off). The owner's GREKZ midnight review reads it
 from Gmail (subject starts with PULSE_SUBJECT) and shows the numbers in the Eye. It holds the same kind of
 totals as the Insights tab: no names, emails, phone numbers or dates of birth, and no message text.
 A copy of the numbers is in a JSON block at the end so the review can read them exactly.
@@ -31,8 +32,14 @@ _KPIS = (
 )
 
 
-def pulse_recipients() -> list[str]:
-    return [e.strip() for e in settings.grekz_pulse_emails.split(",") if e.strip()]
+def pulse_recipients(team=None) -> list[str]:
+    """GREKZ_PULSE_EMAILS if set ("off" = nobody), otherwise the owners in the admin team. Never plain admins."""
+    raw = settings.grekz_pulse_emails.strip()
+    if raw.lower() == "off":
+        return []
+    if raw:
+        return [e.strip() for e in raw.split(",") if e.strip()]
+    return [m.email for m in team.members() if m.role == "owner" and m.email] if team is not None else []
 
 
 def _money(rows: list[dict]) -> list[dict]:

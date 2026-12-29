@@ -4,6 +4,7 @@ from datetime import datetime, timezone
 import pytest
 
 from app.core.config import settings
+from app.modules.admin.team import Member
 from app.modules.jobs import service
 from app.modules.insights import ga4, mira
 from tests.test_insights import FakeInsightsRepo
@@ -25,11 +26,28 @@ def offline(monkeypatch):
     return sent
 
 
-def run(insights, log):
-    return asyncio.run(service.run_daily(FakeJobsRepo(), log, FakeSuppressions(), now=datetime.now(timezone.utc), insights=insights))
+class FakeTeam:
+    def members(self):
+        return [Member("1", "boss@example.com", "owner"), Member("2", "helper@example.com", "admin")]
 
 
-def test_pulse_is_off_until_an_address_is_set(offline, monkeypatch):
+def run(insights, log, team=None):
+    return asyncio.run(service.run_daily(FakeJobsRepo(), log, FakeSuppressions(), now=datetime.now(timezone.utc), insights=insights, team=team))
+
+
+def test_without_an_address_it_goes_to_the_owner_only(offline, monkeypatch):
+    monkeypatch.setattr(settings, "grekz_pulse_emails", "")
+    run(FakeInsightsRepo(), FakeLog(), FakeTeam())
+    assert [m["to"] for m in offline] == ["boss@example.com"]
+
+
+def test_off_switches_it_off(offline, monkeypatch):
+    monkeypatch.setattr(settings, "grekz_pulse_emails", "off")
+    run(FakeInsightsRepo(), FakeLog(), FakeTeam())
+    assert not offline
+
+
+def test_no_address_and_no_team_sends_nothing(offline, monkeypatch):
     monkeypatch.setattr(settings, "grekz_pulse_emails", "")
     out = run(FakeInsightsRepo(), FakeLog())
     assert "grekz_pulse" not in out and not offline

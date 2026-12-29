@@ -59,7 +59,7 @@ class Settings(BaseSettings):
     # Daily jobs stop starting new sends after this many seconds (cron callers time out around 30s)
     jobs_budget_seconds: float = 25.0
     # GREKZ daily pulse: one totals-only email a day (sales, leads, visitors, WhatsApp counts) for the owner's
-    # private GREKZ Eye, which reads it through Gmail. Empty = off. Comma-separate several addresses.
+    # private GREKZ Eye, which reads it through Gmail. Empty = the owner(s) in the admin team, "off" = nobody. Comma-separate several.
     grekz_pulse_emails: str = Field(default="", validation_alias="GREKZ_PULSE_EMAILS")
     # Pause between real sends to stay under the Resend rate limit (not applied in mock mode)
     email_send_interval_seconds: float = 0.6

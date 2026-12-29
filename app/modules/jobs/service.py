@@ -131,18 +131,21 @@ async def run_cleanup(repo: JobsRepo, now: datetime) -> dict:
     return {"deleted": deleted, "failed": failed}
 
 
-async def run_pulse(insights, log: EmailLogRepo, now: datetime) -> dict:
+async def run_pulse(insights, log: EmailLogRepo, now: datetime, team=None) -> dict:
     """GREKZ daily pulse (totals only) to the owner's own address(es). Once per Singapore day."""
-    p = await make_pulse(insights, now)
     stats = new_stats()
-    for to in pulse_recipients():
+    recipients = await asyncio.to_thread(pulse_recipients, team)
+    if not recipients:
+        return stats
+    p = await make_pulse(insights, now)
+    for to in recipients:
         await send_once(log, f"grekz-pulse:{p['date']}:{to.lower()}", "grekz-pulse", to, lambda: pulse_email(p), stats)
     return stats
 
 
 async def run_daily(
     repo: JobsRepo, log: EmailLogRepo, suppressions: SuppressionRepo, now: datetime | None = None, budget_seconds: float | None = None,
-    admin=None, insights=None,
+    admin=None, insights=None, team=None,
 ) -> dict:
     now = now or datetime.now(timezone.utc)
     started = time.monotonic()
@@ -164,8 +167,8 @@ async def run_daily(
         from app.modules.admin.newsletter import resume_stalled
 
         jobs.append(("newsletters", lambda: resume_stalled(admin, log, suppressions, deadline)))
-    if insights is not None and pulse_recipients():
-        jobs.append(("grekz_pulse", lambda: run_pulse(insights, log, now)))
+    if insights is not None and (team is not None or pulse_recipients()):
+        jobs.append(("grekz_pulse", lambda: run_pulse(insights, log, now, team)))
     for name, job in jobs:
         try:
             result[name] = await job()
