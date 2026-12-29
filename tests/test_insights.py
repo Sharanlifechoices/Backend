@@ -118,6 +118,7 @@ class FakeInsightsRepo:
     def enquiries(self, since): return self.r["enquiries"]
     def enquiry_status(self): return self.r["enquiry_status"]
     def contact_leads(self, since=None): return self.r["leads"]
+    def new_leads(self): return [l for l in self.r["leads"] if l["status"] == "new"]
     def orders(self, since): return self.r["orders"]
     def email_log(self, since): return self.r["email_log"]
     def newsletters(self, since): return []
@@ -364,7 +365,7 @@ def test_health_lines():
                 job_run={"status": "sent", "created_at": ago(0, 5)}, ga={"configured": True, "visitors": 10},
                 mira={"configured": False}, whatsapp={"configured": True}, whatsapp_last=None)
     h = {x["key"]: x for x in summarise_health(**base)}
-    assert {k: v["state"] for k, v in h.items()} == {"daily_job": "ok", "emails": "ok", "forms": "ok", "payments": "ok",
+    assert {k: v["state"] for k, v in h.items()} == {"daily_job": "ok", "emails": "ok", "replies": "ok", "forms": "ok", "payments": "ok",
                                                      "ga4": "ok", "mira": "off", "whatsapp": "warn"}
     h = {x["key"]: x for x in summarise_health(**{**base, "job_run": {"status": "sent", "created_at": ago(2)},
                                                    "email_log": [{"kind": "purchase", "status": "failed", "created_at": ago(1)}] * 3,

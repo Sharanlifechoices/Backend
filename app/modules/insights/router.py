@@ -28,6 +28,7 @@ def _load(repo: InsightsRepo, days: int, now: datetime) -> dict:
         "orders": repo.orders(since2),
         "email_log": repo.email_log(since2),
         "newsletters": repo.newsletters(since2),
+        "new_leads": repo.new_leads(),
     }
     out = summarise(days=days, now=now, **data)
     out["setup"] = {"lead_sources": repo.has_lead_sources, "contact_leads": repo.has_contact_leads}
@@ -38,7 +39,8 @@ def _load(repo: InsightsRepo, days: int, now: datetime) -> dict:
         job_run = None
     # Raw rows for the health lines, finished in insights() once Google Analytics and Mira have answered.
     out["_health"] = dict(now=now, profiles=data["profiles"], enquiries=data["enquiry_status"], leads=data["leads"],
-                          orders=data["orders"], email_log=data["email_log"], job_run=job_run, whatsapp_last=wa_last)
+                          orders=data["orders"], email_log=data["email_log"], job_run=job_run, whatsapp_last=wa_last,
+                          new_leads=data["new_leads"])
     return out
 
 
