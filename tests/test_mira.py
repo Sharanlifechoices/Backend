@@ -15,6 +15,7 @@ from app.main import app
 from app.modules.catalog.repo import get_catalog_repo
 from app.modules.mira import access, brain, service, tools
 from app.modules.mira.prompt import system_prompt
+from app.modules.mira.repo import MiraRepo
 from app.modules.mira.tools import Context
 from app.modules.orders import service as orders_service
 from app.modules.whatsapp.service import customer_text
@@ -33,12 +34,34 @@ def day(n=1):
 class FakeMiraRepo:
     def __init__(self, sharan=False, handover=False, bookings=()):
         self.rows, self.sharan, self.handover, self.bookings = [], sharan, handover, list(bookings)
+        self.clash = False  # True: somebody else already holds the time
 
     def chat_is_open(self, contact):
         return any(r["role"] == "assistant" for r in self.history(contact))
 
     def coming_bookings(self, phone):
-        return [b for b in self.bookings if access.same_person(phone, b["phone"])]
+        return [dict(b) for b in self.bookings if access.same_person(phone, b["phone"])]
+
+    def _row(self, booking_id):
+        return next(b for b in self.bookings if b["id"] == booking_id)
+
+    def confirm(self, booking):
+        if self.clash:
+            return False
+        self._row(booking["id"])["status"] = "confirmed"
+        return True
+
+    def move(self, booking, day, slot):
+        if self.clash:
+            return False
+        self._row(booking["id"]).update(booking_date=day, slot=slot, status="confirmed")
+        return True
+
+    def save_details(self, booking_id, details):
+        self._row(booking_id)["reading_details"] = details
+
+    def birth_date_on_file(self, user_id):
+        return "1980-02-03" if user_id == "u1" else ""
 
     def history(self, contact):
         return [r for r in self.rows if r["contact"] == contact]
@@ -85,7 +108,8 @@ def context(orders_repo, mira=None):
 
 
 def booked(**over):
-    return {"service_title": "Numerology Session", "booking_date": "2027-01-05", "slot": "1:00 AM", "status": "pending", "phone": PHONE, **over}
+    return {"id": "b1", "service_title": "Numerology Session", "booking_date": day(), "slot": "1:00 AM", "status": "pending", "phone": PHONE,
+            "name": "Asha", "user_id": None, "timezone": "Europe/London", **over}
 
 
 def model_says(monkeypatch, *answers):
@@ -159,10 +183,11 @@ def test_silent_with_everyone_who_is_not_booking(on, monkeypatch, orders_repo):
 def test_answers_a_person_with_a_coming_session(on, monkeypatch, orders_repo):
     sent, _ = on
     seen = model_says(monkeypatch, [("my_booking", {"timezone": "Europe/London"})], "See you then.")
-    repo = FakeMiraRepo(bookings=[booked(), booked(phone="+6590000000", service_title="Someone else")])
+    repo = FakeMiraRepo(bookings=[booked(booking_date="2027-01-05"), booked(id="b2", phone="+6590000000", service_title="Someone else")])
     asyncio.run(service.handle_message(PHONE, "when is my session?", repo, context(orders_repo, repo)))
     told = json.loads(seen[1][-1]["content"][0]["content"])["coming_sessions"]
-    assert told == [{"session": "Numerology Session", "status": "paid, waiting to be confirmed",
+    assert told == [{"booking_id": "b1", "session": "Numerology Session", "booked_by": "Asha", "status": "confirmed", "reading_is_for": "Asha",
+                     "still_needed_for_the_reading": ["birth_date", "birth_time", "birth_place"],
                      "when": "Tue 05 Jan 2027, 1:00 AM Singapore time (Mon 04 Jan 2027, 5:00 PM in London)"}]
     assert sent == [(PHONE, "See you then.")]
 
@@ -193,7 +218,7 @@ def test_ask_mira_link_only_while_she_is_on(monkeypatch):
 # ---- tools ----------------------------------------------------------------------------------
 def test_only_session_tools_and_only_sessions(orders_repo):
     assert {t["name"] for t in tools.TOOLS} == set(tools.RUN) == {
-        "list_sessions", "open_times", "create_payment", "my_booking", "pass_to_sharan"}
+        "list_sessions", "open_times", "create_payment", "my_booking", "move_booking", "save_reading_details", "pass_to_sharan"}
     assert [i["item_id"] for i in asyncio.run(tools.list_sessions(context(orders_repo)))["sessions"]] == ["svc-n"]
     assert "Tuesdays and Thursdays" in system_prompt() and "EUR" not in system_prompt()
 
@@ -243,11 +268,121 @@ def test_payment_refuses_taken_or_closed_times_other_items_and_missing_details(o
 
 def test_pass_to_sharan(on, monkeypatch, orders_repo):
     _, mails = on
-    model_says(monkeypatch, [("pass_to_sharan", {"reason": "wants to move the session"})], "The team will reply here.")
+    model_says(monkeypatch, [("pass_to_sharan", {"reason": "says SharanJi cancelled"})], "The team will reply here.")
     repo = FakeMiraRepo()
     asyncio.run(service.handle_message(PHONE, START, repo, context(orders_repo, repo)))
     assert repo.rows[-1]["content"]["handover"] is True
     assert (mails[-1]["kind"], mails[-1]["to"]) == ("mira-handover", "team@x.com")
+
+
+def test_moves_own_booking_to_an_open_time_and_tells_the_team(on, orders_repo):
+    _, mails = on
+    repo = FakeMiraRepo(bookings=[booked()])
+    ctx = context(orders_repo, repo)
+    out = asyncio.run(tools.run_tool(ctx, "move_booking", {"booking_id": "b1", "date": day(2), "time": "11:00 AM"}))
+    assert out["moved"] and out["status"] == "confirmed" and "11:00 AM Singapore time (" in out["new_time"] and "in London" in out["new_time"]
+    assert (repo.bookings[0]["booking_date"], repo.bookings[0]["slot"], repo.bookings[0]["status"]) == (day(2), "11:00 AM", "confirmed")
+    assert mails[0]["kind"] == "mira-moved" and "11:00 AM" in mails[0]["html"] and "1:00 AM" in mails[0]["html"]
+
+
+def test_does_not_move_to_a_closed_or_taken_time_or_somebody_elses_booking(on, orders_repo):
+    _, mails = on
+    repo = FakeMiraRepo(bookings=[booked(), booked(id="b2", phone="+6590000000")])
+    ctx = context(orders_repo, repo)
+    orders_repo.blocked[day(2)] = [SLOTS[0]]
+    before = [dict(b) for b in repo.bookings]
+    closed = next(d for d in (today_sgt() + timedelta(days=k) for k in range(1, 5)) if not is_open_day(d)).isoformat()
+
+    def move(**over):
+        return asyncio.run(tools.run_tool(ctx, "move_booking", {"booking_id": "b1", "date": day(2), "time": SLOTS[1], **over}))
+
+    for bad in ({"booking_id": "b2"}, {"time": SLOTS[0]}, {"date": closed}, {"time": "2:00 AM"}, {"date": day(), "time": SLOTS[0]}):
+        assert "error" in move(**bad), bad
+    repo.clash = True  # someone paid for the time in the same moment
+    assert "unchanged" in move()["error"]
+    repo.clash, repo.bookings[0]["booking_date"] = False, (today_sgt() - timedelta(days=1)).isoformat()
+    assert "already started" in move()["error"]
+    repo.bookings[0]["booking_date"] = day()
+    assert repo.bookings == before and mails == []
+
+
+def test_collects_reading_details_step_by_step(orders_repo):
+    repo = FakeMiraRepo(bookings=[booked(user_id="u1"), booked(id="b2", phone="+6590000000")])
+    ctx = context(orders_repo, repo)
+
+    def save(**args):
+        return asyncio.run(tools.run_tool(ctx, "save_reading_details", {"booking_id": "b1", **args}))
+
+    assert asyncio.run(tools.my_booking(ctx))["coming_sessions"][0]["still_needed_for_the_reading"] == ["birth_time", "birth_place"]
+    assert save(birth_time="not known")["still_needed_for_the_reading"] == ["birth_place"]
+    assert save(birth_place=" Pune,  India ")["still_needed_for_the_reading"] == []
+    assert repo.bookings[0]["reading_details"] == {
+        "name": "Asha", "birth_date": "1980-02-03", "birth_time": "not known", "birth_place": "Pune, India"}
+    for bad in ({"booking_id": "b2", "name": "X"}, {"birth_date": "3 Feb"}, {"birth_date": "2999-01-01"}):
+        assert "error" in save(**bad), bad
+
+
+def test_buyers_birthday_is_not_used_for_somebody_elses_reading(orders_repo):
+    repo = FakeMiraRepo(bookings=[booked(user_id="u1")])
+    out = asyncio.run(tools.save_reading_details(context(orders_repo, repo), "b1", name="Ravi"))
+    assert "birth_date" in out["still_needed_for_the_reading"] and repo.bookings[0]["reading_details"] == {"name": "Ravi"}
+
+
+class FakeBookingsTable:
+    """Just enough of the Supabase query builder for MiraRepo.confirm and .move."""
+
+    def __init__(self, rows):
+        self.rows, self.tests, self.new = rows, [], None
+
+    def table(self, name):
+        return FakeBookingsTable(self.rows[name] if isinstance(self.rows, dict) else self.rows)
+
+    def select(self, _):
+        return self
+
+    def update(self, new):
+        self.new = new
+        return self
+
+    def eq(self, k, v):
+        self.tests.append(lambda r: r[k] == v)
+        return self
+
+    def neq(self, k, v):
+        self.tests.append(lambda r: r[k] != v)
+        return self
+
+    def match(self, want):
+        for k, v in want.items():
+            self.eq(k, v)
+        return self
+
+    def execute(self):
+        hit = [r for r in self.rows if all(t(r) for t in self.tests)]
+        for r in hit if self.new else ():
+            r.update(self.new)
+        return type("Result", (), {"data": [dict(r) for r in hit]})
+
+
+def real_repo(*bookings):
+    repo = MiraRepo.__new__(MiraRepo)
+    repo._db = FakeBookingsTable({"bookings": list(bookings), "order_items": [{"id": "oi-1", "preferred_date": day(), "preferred_time": SLOTS[0]}]})
+    return repo, repo._db.rows
+
+
+def test_two_people_never_share_a_time():
+    mine = booked(order_item_id="oi-1", created_at="2026-12-30T02:00:00Z")
+    first = booked(id="b2", created_at="2026-12-30T01:00:00Z")
+    repo, db = real_repo(mine, first)
+    assert repo.confirm(dict(mine)) is False and mine["status"] == "pending"  # the other one paid first
+    assert repo.confirm(dict(first)) is True and first["status"] == "confirmed"
+    first.update(booking_date=day(2), slot=SLOTS[3])
+    before = dict(mine)
+    assert repo.move(dict(mine), day(2), SLOTS[3]) is False and mine == before  # put back
+    assert repo.move(dict(mine), day(2), SLOTS[4]) is True
+    assert (mine["booking_date"], mine["slot"], mine["status"]) == (day(2), SLOTS[4], "confirmed")
+    assert db["order_items"][0]["preferred_time"] == SLOTS[4]
+    assert repo.move({**before}, day(3), SLOTS[4]) is False  # stale copy of the booking
 
 
 def test_unknown_tool_and_bad_arguments_do_not_crash(orders_repo):
@@ -283,6 +418,6 @@ def test_payment_link_paid_fulfils_and_confirms_on_whatsapp(on, monkeypatch, ord
     finally:
         app.dependency_overrides.pop(get_catalog_repo, None)
     assert order["status"] == "paid" and len(orders_repo.bookings) == 1 and len(mails) == 1
-    assert len(sent) == 1 and sent[0][0] == PHONE and "payment is received" in sent[0][1]
+    assert len(sent) == 1 and sent[0][0] == PHONE and "payment is received" in sent[0][1] and "time is confirmed" in sent[0][1]
     assert "Singapore time (" in sent[0][1] and "in London)" in sent[0][1]
     assert "Ask Mira" in mails[0]["html"] and "in London" in mails[0]["html"]

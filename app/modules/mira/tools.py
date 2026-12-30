@@ -1,5 +1,5 @@
 """What Mira can do on WhatsApp: read the sessions and the open times, create a payment link for one session, show a
-person their own booking, and pass the chat to Sharan. Every tool returns a small dict that goes back to the model."""
+person their own booking, move it, collect the birth details for the reading, and pass the chat to Sharan. Every tool returns a small dict that goes back to the model."""
 
 from __future__ import annotations
 
@@ -18,7 +18,8 @@ from app.core.config import settings
 from app.core.email import send_email
 from app.core.logging_setup import log_event
 from app.core.scheduling import (
-    BOOKING_WINDOW_DAYS, SLOTS, both_times, closed_slots, customer_time, is_open_day, known_timezone, today_sgt,
+    BOOKING_WINDOW_DAYS, SLOTS, both_times, closed_slots, customer_time, is_open_day, known_timezone, slot_start,
+    today_sgt,
 )
 from app.modules.cart.rules import check_line
 from app.modules.catalog.repo import CatalogRepo
@@ -31,9 +32,11 @@ LINK_MINUTES = 30  # short, because an unpaid link does not hold the time for an
 DAYS_SHOWN = 4  # open days returned when no date is asked for
 WHATSAPP = Attribution(source="whatsapp", medium="mira")
 _email = TypeAdapter(EmailStr)
+READING_FIELDS = ("name", "birth_date", "birth_time", "birth_place")
 
 _TIMEZONE = {"type": "string", "description": "the person's own time zone as an IANA name, e.g. Europe/London"}
 _DATE = {"type": "string", "description": "YYYY-MM-DD, the Singapore date"}
+_BOOKING_ID = {"type": "string", "description": "from my_booking"}
 TOOLS: list[dict] = [
     {"name": "list_sessions", "description": "SharanJi's one-to-one sessions with live prices. Use before quoting any price.",
      "input_schema": {"type": "object", "properties": {}}},
@@ -50,6 +53,19 @@ TOOLS: list[dict] = [
          "required": ["item_id", "date", "time", "timezone", "name", "email"]}},
     {"name": "my_booking", "description": "The coming sessions booked with this person's own WhatsApp number.",
      "input_schema": {"type": "object", "properties": {"timezone": _TIMEZONE}}},
+    {"name": "move_booking",
+     "description": "Move one of this person's own bookings to another open time, once they have confirmed the new day and time.",
+     "input_schema": {"type": "object", "properties": {
+         "booking_id": _BOOKING_ID, "date": _DATE,
+         "time": {"type": "string", "enum": SLOTS, "description": "Singapore time, from open_times"}, "timezone": _TIMEZONE},
+         "required": ["booking_id", "date", "time"]}},
+    {"name": "save_reading_details",
+     "description": "Save the details SharanJi needs for the reading. Send only what the person told you; call it again for the rest.",
+     "input_schema": {"type": "object", "properties": {
+         "booking_id": _BOOKING_ID, "name": {"type": "string", "description": "full name of the person the reading is for"},
+         "birth_date": {"type": "string", "description": "YYYY-MM-DD"},
+         "birth_time": {"type": "string", "description": "as they said it, e.g. 4:30 AM, or 'not known'"},
+         "birth_place": {"type": "string", "description": "town and country"}}, "required": ["booking_id"]}},
     {"name": "pass_to_sharan",
      "description": "Pass the chat to SharanJi's team. Mira stops replying to this person afterwards.",
      "input_schema": {"type": "object", "properties": {"reason": {"type": "string"}}, "required": ["reason"]}},
@@ -169,11 +185,100 @@ def _now() -> int:
     return int(time.time())  # create_payment has an argument called `time`
 
 
-async def my_booking(ctx: Context, timezone: str = "") -> dict:
+async def _booking(ctx: Context, booking_id: str) -> dict | None:
+    """A coming booking of this person's own number, never anyone else's."""
     rows = await run_in_threadpool(ctx.mira.coming_bookings, ctx.phone)
-    return {"coming_sessions": [
-        {"session": r["service_title"], "status": "confirmed" if r["status"] == "confirmed" else "paid, waiting to be confirmed",
-         "when": both_times(date.fromisoformat(str(r["booking_date"])), r["slot"], timezone)} for r in rows]}
+    return next((r for r in rows if r["id"] == str(booking_id)), None)
+
+
+def _when(booking: dict, timezone: str = "") -> str:
+    return both_times(date.fromisoformat(str(booking["booking_date"])), booking["slot"], known_timezone(timezone) or booking.get("timezone", ""))
+
+
+async def _details(ctx: Context, booking: dict) -> dict:
+    """What is on file for the reading, filled up from the booking and the buyer's own account."""
+    saved = {k: v for k, v in (booking.get("reading_details") or {}).items() if v}
+    if not saved.get("name") and booking.get("name"):
+        saved["name"] = booking["name"]
+    # The account's birthday is the buyer's, so it only counts while the reading is for the buyer.
+    if not saved.get("birth_date") and saved.get("name") == booking.get("name"):
+        born = await run_in_threadpool(ctx.mira.birth_date_on_file, booking.get("user_id"))
+        if born:
+            saved["birth_date"] = born
+    return saved
+
+
+def _missing(details: dict) -> list[str]:
+    return [k for k in READING_FIELDS if not details.get(k)]
+
+
+async def my_booking(ctx: Context, timezone: str = "") -> dict:
+    out = []
+    for r in await run_in_threadpool(ctx.mira.coming_bookings, ctx.phone):
+        ok = await run_in_threadpool(ctx.mira.confirm, r)
+        details = await _details(ctx, r)
+        out.append({"booking_id": r["id"], "session": r["service_title"], "booked_by": r.get("name") or "", "when": _when(r, timezone),
+                    "status": "confirmed" if ok else "paid, but someone else paid for this time first: apologise and help them move to another open time",
+                    "reading_is_for": details.get("name", ""), "still_needed_for_the_reading": _missing(details)})
+    return {"coming_sessions": out}
+
+
+async def move_booking(ctx: Context, booking_id: str, date: str, time: str, timezone: str = "") -> dict:  # noqa: A002
+    booking = await _booking(ctx, booking_id)
+    if booking is None:
+        return {"error": "No coming booking with that id under this WhatsApp number. Use my_booking."}
+    if _started(booking):
+        return {"error": "That session has already started, so it can't be moved here. Offer to pass them to SharanJi's team."}
+    try:
+        day = _parse_day(date)
+    except ValueError as exc:
+        return {"error": str(exc)}
+    if (day.isoformat(), time) == (str(booking["booking_date"]), booking["slot"]):
+        return {"error": "That is the time they already have."}
+    if time not in await _free(ctx, day) or not await run_in_threadpool(ctx.mira.move, booking, day.isoformat(), time):
+        return {"error": "That time is no longer open, and their booking is unchanged. Use open_times again."}
+    before, now = _when(booking, timezone), _when({**booking, "booking_date": day.isoformat(), "slot": time}, timezone)
+    await _tell_team("WhatsApp: a session was moved to a new time", "mira-moved",
+                     f"<p>Mira moved a session for {escape(booking.get('name') or 'a customer')} ({escape(ctx.phone)}).</p>"
+                     f"<p>{escape(booking['service_title'])}</p><p><b>New time:</b> {escape(now)}<br><b>Old time:</b> {escape(before)}</p>"
+                     "<p>The old time is open again. Nothing for you to do.</p>")
+    log_event(_log, "mira moved a booking", {"booking_id": booking["id"]})
+    return {"moved": True, "status": "confirmed", "new_time": now, "old_time": before}
+
+
+def _started(booking: dict) -> bool:
+    return slot_start(date.fromisoformat(str(booking["booking_date"])), booking["slot"]).timestamp() <= _now()
+
+
+async def save_reading_details(ctx: Context, booking_id: str, name: str = "", birth_date: str = "", birth_time: str = "",
+                               birth_place: str = "") -> dict:
+    booking = await _booking(ctx, booking_id)
+    if booking is None:
+        return {"error": "No coming booking with that id under this WhatsApp number. Use my_booking."}
+    if birth_date:
+        try:
+            born = date.fromisoformat(birth_date.strip())
+        except ValueError:
+            return {"error": "Use the date format YYYY-MM-DD for the birth date."}
+        if not date(1900, 1, 1) <= born <= today_sgt():
+            return {"error": "That birth date can't be right. Ask them to check it."}
+        birth_date = born.isoformat()
+    given = {k: " ".join(str(v).split())[:120] for k, v in
+             (("name", name), ("birth_date", birth_date), ("birth_time", birth_time), ("birth_place", birth_place))}
+    # A new name first: a birthday from the buyer's account must not land on somebody else's reading.
+    base = {**(booking.get("reading_details") or {}), **{k: v for k, v in given.items() if v}}
+    details = await _details(ctx, {**booking, "reading_details": base})
+    await run_in_threadpool(ctx.mira.save_details, booking["id"], details)
+    log_event(_log, "mira saved reading details", {"booking_id": booking["id"], "missing": len(_missing(details))})
+    return {"saved": True, "still_needed_for_the_reading": _missing(details)}
+
+
+async def _tell_team(subject: str, kind: str, html: str) -> None:
+    for to in settings.mira_notify_list:
+        try:
+            await send_email(to=to, subject=subject, html=html, kind=kind)
+        except Exception as exc:
+            log_event(_log, "mira team email failed", {"kind": kind, "error": type(exc).__name__}, level=logging.ERROR)
 
 
 async def pass_to_sharan(ctx: Context, reason: str) -> dict:
@@ -182,17 +287,14 @@ async def pass_to_sharan(ctx: Context, reason: str) -> dict:
     html = (f"<p>Mira passed a WhatsApp chat to you.</p><p><b>Reason:</b> {escape(reason)}</p>"
             f"<p><b>Their WhatsApp:</b> {escape(ctx.phone)}</p><p>Please reply from WhatsApp on your phone. "
             f"Mira stays quiet in this chat while you talk with them.</p>")
-    for to in settings.mira_notify_list:
-        try:
-            await send_email(to=to, subject="WhatsApp: a customer would like to talk with you", html=html, kind="mira-handover")
-        except Exception as exc:
-            log_event(_log, "mira handover email failed", {"error": type(exc).__name__}, level=logging.ERROR)
+    await _tell_team("WhatsApp: a customer would like to talk with you", "mira-handover", html)
     log_event(_log, "mira handover", {})
     return {"passed_on": True}
 
 
 RUN = {"list_sessions": list_sessions, "open_times": open_times, "create_payment": create_payment,
-       "my_booking": my_booking, "pass_to_sharan": pass_to_sharan}
+       "my_booking": my_booking, "move_booking": move_booking,
+       "save_reading_details": save_reading_details, "pass_to_sharan": pass_to_sharan}
 
 
 async def run_tool(ctx: Context, name: str, args: dict) -> dict:

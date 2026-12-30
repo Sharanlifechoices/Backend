@@ -17,3 +17,7 @@ create table if not exists public.mira_messages (
 );
 create index if not exists mira_messages_contact_idx on public.mira_messages (contact, created_at desc);
 alter table public.mira_messages enable row level security;  -- service role only
+
+-- Who a session is for and their birth details, collected by Mira for the reading:
+-- {"name", "birth_date" (YYYY-MM-DD), "birth_time", "birth_place"}. Shown on the admin Bookings card.
+alter table public.bookings add column if not exists reading_details jsonb not null default '{}'::jsonb;

@@ -13,6 +13,11 @@ HISTORY_WINDOW = timedelta(days=7)
 OPEN_CHAT = timedelta(days=3)  # after this long without Mira, they start again from an "Ask Mira" link
 
 
+def _booking(row: dict) -> dict:
+    order = (row.get("order_items") or {}).get("orders") or {}
+    return {**{k: v for k, v in row.items() if k != "order_items"}, "timezone": order.get("timezone") or ""}
+
+
 class MiraRepo:
     def __init__(self) -> None:
         self._db = get_service_client()
@@ -48,10 +53,53 @@ class MiraRepo:
     def coming_bookings(self, phone: str) -> list[dict]:
         """This WhatsApp number's own sessions from today on (Singapore date), soonest first."""
         rows = (
-            self._db.table("bookings").select("service_title, booking_date, slot, status, phone")
+            self._db.table("bookings").select("*, order_items(orders(timezone:attribution->>timezone))")
             .gte("booking_date", today_sgt().isoformat()).neq("status", "cancelled").order("booking_date").execute().data
         )
-        return [r for r in rows if same_person(phone, r.get("phone") or "")]
+        return [_booking(r) for r in rows if same_person(phone, r.get("phone") or "")]
+
+    def _others(self, booking_id: str, day: str, slot: str) -> list[dict]:
+        return (
+            self._db.table("bookings").select("id, status, created_at").eq("booking_date", day).eq("slot", slot)
+            .neq("status", "cancelled").neq("id", booking_id).execute().data
+        )
+
+    def confirm(self, booking: dict) -> bool:
+        """Confirms a paid booking. False when two people paid for the same time and the other one was first."""
+        if booking["status"] == "confirmed":
+            return True
+        others = self._others(booking["id"], booking["booking_date"], booking["slot"])
+        if any(o["status"] == "confirmed" or o["created_at"] < booking["created_at"] for o in others):
+            return False
+        self._db.table("bookings").update({"status": "confirmed"}).eq("id", booking["id"]).eq("status", "pending").execute()
+        return True
+
+    def move(self, booking: dict, day: str, slot: str) -> bool:
+        """Moves a booking to another time and confirms it. False (and nothing changed) if somebody took that time meanwhile."""
+        old = {"booking_date": booking["booking_date"], "slot": booking["slot"], "status": booking["status"]}
+        moved = (
+            self._db.table("bookings").update({"booking_date": day, "slot": slot, "status": "confirmed"})
+            .match({"id": booking["id"], **old}).execute().data
+        )
+        if not moved:
+            return False
+        if self._others(booking["id"], day, slot):  # checked after the write, so two people can never share a time
+            self._db.table("bookings").update(old).eq("id", booking["id"]).execute()
+            return False
+        if booking.get("order_item_id"):  # the customer's profile and a re-sent receipt read the time from here
+            (self._db.table("order_items").update({"preferred_date": day, "preferred_time": slot})
+             .eq("id", booking["order_item_id"]).execute())
+        return True
+
+    def save_details(self, booking_id: str, details: dict) -> None:
+        self._db.table("bookings").update({"reading_details": details}).eq("id", booking_id).execute()
+
+    def birth_date_on_file(self, user_id: str | None) -> str:
+        """The date of birth from the buyer's own website account."""
+        if not user_id:
+            return ""
+        rows = self._db.table("profiles").select("dob").eq("user_id", user_id).limit(1).execute().data
+        return str((rows[0].get("dob") if rows else "") or "")
 
     def handed_over_since(self, contact: str, since: datetime) -> bool:
         rows = (

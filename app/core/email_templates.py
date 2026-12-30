@@ -167,7 +167,7 @@ def purchase_email(name: str, items: list[dict], total_label: str, receipt: dict
         )
         if ask_mira:
             session_html += (f'<p>A question about your booking? <a href="{escape(ask_mira)}">Ask Mira, my assistant, on WhatsApp</a>. '
-                             "She knows your booking by the phone number you gave us.</p>")
+                             "She knows your booking by the phone number you gave us, and can move it to another open time.</p>")
     paid = receipt_html(receipt) if receipt else f'<p style="font-size:12px;color:#8a87a6">Paid: {escape(total_label)}</p>'
 
     if not books:

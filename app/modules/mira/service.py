@@ -76,7 +76,7 @@ async def safe_handle(phone: str, text: str) -> None:
         log_event(_log, "mira failed", {"error": type(exc).__name__}, level=logging.ERROR)
 
 
-def _paid_text(order: dict) -> str:
+def _paid_text(order: dict, confirmed: bool = True) -> str:
     lines, timezone_ = [], (order.get("attribution") or {}).get("timezone", "")
     for i in order.get("items") or []:
         when = ""
@@ -85,17 +85,25 @@ def _paid_text(order: dict) -> str:
         lines.append(f"• {i['title']}{when}")
     return ("Thank you, your payment is received 🙏\n" + "\n".join(lines) +
             f"\nTotal {money(order['total_minor'], order['currency'])} · order {receipt_number(order['id'])}\n"
-            f"Your confirmation is on its way to {order.get('email')}. With warmth, Mira for SharanJi Baba")
+            + (_CONFIRMED if confirmed else _CLASH) + f"\nYour receipt is on its way to {order.get('email')}. With warmth, Mira for SharanJi Baba")
+
+
+_CONFIRMED = ("Your time is confirmed. So SharanJi can prepare your reading, please tell me the full name of the person it is for, "
+              "and their date, time and place of birth.")
+_CLASH = "I'm sorry, someone else paid for this same time just before you. Please tell me what suits you and I will move you to another open time."
 
 
 async def confirm_paid_on_whatsapp(order: dict) -> None:
     if not settings.mira_enabled or not order.get("phone"):
         return
     try:
-        await send_text(order["phone"], _paid_text(order))
+        repo, mine = get_mira_repo(), {i["id"] for i in order.get("items") or []}
+        rows = [b for b in await run_in_threadpool(repo.coming_bookings, order["phone"]) if b.get("order_item_id") in mine]
+        text = _paid_text(order, all([await run_in_threadpool(repo.confirm, b) for b in rows]))
+        await send_text(order["phone"], text)
         contact = contact_key(order["phone"])
         if contact:
-            await run_in_threadpool(get_mira_repo().add, contact, "assistant", {"text": _paid_text(order)})
+            await run_in_threadpool(repo.add, contact, "assistant", {"text": text})
     except Exception as exc:
         log_event(_log, "mira payment confirmation not sent", {"order_id": order.get("id"), "error": type(exc).__name__},
                   level=logging.ERROR)

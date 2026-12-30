@@ -46,10 +46,12 @@ Sharan's own, so she answers only people who start from an "Ask Mira" link (`GET
 `#reading`), are in a chat with her from the last 3 days, or have a coming session booked with that same phone number
 (`access.same_person`: country code must agree). Nobody else's text is stored or sent to Claude. She offers open Tuesday and
 Thursday times on both clocks, books with a 30-minute Razorpay payment link (orders `source=whatsapp`; enable the
-`payment_link.paid` event on the Razorpay webhook), shows a person their own booking, and passes changes to Sharan's team.
+`payment_link.paid` event on the Razorpay webhook), confirms and shows a person their own booking,
+moves it to another open time herself (the team gets an email), and collects name and birth date, time and place into
+`bookings.reading_details`. No refunds (Sharan, 2026-12-30); disputes, cancellations and "I want SharanJi" are passed to the team.
 She stays quiet for `MIRA_QUIET_HOURS` (12) after Sharan writes to that person from the phone app or after she passes a chat
 on. Chat memory (`mira_messages`) is keyed by the hashed contact and deleted after 30 days; chat text is never logged.
-An unpaid link does not hold its time: if two people pay for the same one, both bookings show in the admin panel.
+An unpaid link does not hold its time: if two people pay for the same one, the first is confirmed and Mira moves the second.
 
 ## API overview
 | Area | Endpoints |
