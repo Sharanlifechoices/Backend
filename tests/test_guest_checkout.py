@@ -79,6 +79,14 @@ def test_guest_session_needs_a_name_and_a_free_slot(guest):
     assert buy(guest, [session_line()], full_name="Asha Rao").status_code == 409
 
 
+def test_guest_time_zone_is_kept_for_sessions_only(guest):
+    buy(guest, [session_line()], full_name="Asha Rao", timezone="Europe/London")
+    assert guest.repo.orders[0]["attribution"]["timezone"] == "Europe/London"
+    buy(guest, timezone="Europe/London")
+    assert "timezone" not in guest.repo.orders[1].get("attribution", {})
+    assert buy(guest, [session_line()], full_name="Asha Rao", timezone="nonsense").status_code == 200
+
+
 def test_forged_guest_signature_delivers_nothing(guest):
     body = buy(guest).json()
     assert settle(guest, body, signature="0" * 64).status_code == 400

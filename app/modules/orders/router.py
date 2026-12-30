@@ -20,7 +20,7 @@ from app.core.config import settings
 from app.core.email_templates import BOOK_SUBJECT_SEARCH
 from app.core.logging_setup import log_event
 from app.core.rate_limit import rate_limit
-from app.core.scheduling import BOOKING_WINDOW_DAYS, SLOTS, today_sgt
+from app.core.scheduling import BOOKING_WINDOW_DAYS, SLOTS, closed_slots, known_timezone, today_sgt
 from app.modules.auth.backend import AuthBackend, get_backend
 from app.modules.auth.dependencies import CurrentUser, get_current_user
 from app.modules.auth.schemas import clean_phone
@@ -43,6 +43,12 @@ _WEBHOOK_EVENTS = {"payment.captured", "order.paid"}
 
 class CheckoutMeta(BaseModel):
     attribution: Optional[Attribution] = None  # where the buyer first came from (no personal details)
+    timezone: str = ""  # the buyer's own time zone, so messages can show a session in both times
+
+    @field_validator("timezone", mode="before")
+    @classmethod
+    def _real_timezone(cls, v):
+        return known_timezone(v)  # an odd value must never stop a payment
 
 
 class SessionCheckout(CheckoutMeta):
@@ -112,6 +118,7 @@ async def _account_buyer(user: CurrentUser, backend: AuthBackend) -> Buyer:
 async def _start_checkout(
     buyer: Buyer, lines: list[dict], source: str, catalog: CatalogRepo,
     repo: OrdersRepo, razorpay: RazorpayClient, attribution: Optional[Attribution] = None,
+    timezone: str = "",
 ) -> dict:
     if not lines:
         raise HTTPException(status.HTTP_400_BAD_REQUEST, detail="Your cart is empty")
@@ -129,17 +136,21 @@ async def _start_checkout(
         raise HTTPException(status.HTTP_400_BAD_REQUEST, detail="Items in different currencies cannot be paid together")
 
     for day in {i["preferred_date"] for i in items if i["preferred_date"]}:
-        unavailable = await run_in_threadpool(repo.unavailable_slots, day)
+        unavailable = {*await run_in_threadpool(repo.unavailable_slots, day), *closed_slots(date.fromisoformat(str(day)))}
         if any(i["preferred_time"] in unavailable for i in items if i["preferred_date"] == day):
             raise HTTPException(status.HTTP_409_CONFLICT, detail=f"That time on {day} is no longer available. Please pick another.")
 
     total, currency = sum(i["price_minor"] for i in items), items[0]["currency"]
 
+    origin = attribution_fields(attribution)
+    if timezone and any(i["preferred_date"] for i in items):
+        origin["attribution"] = {**origin.get("attribution", {}), "timezone": timezone}  # kept in this JSON column: no migration
+
     order = await run_in_threadpool(
         repo.create,
         {
             "user_id": buyer.user_id, "email": buyer.email, "customer_name": buyer.name, "phone": buyer.phone,
-            "source": source, "total_minor": total, "currency": currency, **attribution_fields(attribution),
+            "source": source, "total_minor": total, "currency": currency, **origin,
         },
         items,
     )
@@ -167,7 +178,8 @@ async def checkout(
 ):
     """Pay for everything currently in the server-side cart."""
     lines = await run_in_threadpool(cart.lines, user.id)
-    return await _start_checkout(await _account_buyer(user, backend), lines, "cart", catalog, repo, razorpay, body.attribution if body else None)
+    return await _start_checkout(await _account_buyer(user, backend), lines, "cart", catalog, repo, razorpay,
+                                 body.attribution if body else None, body.timezone if body else "")
 
 
 @router.post("/checkout/session", dependencies=[Depends(rate_limit("checkout", 20, 600))])
@@ -181,7 +193,8 @@ async def checkout_session(
     if item is None or not item["requires_schedule"]:
         raise HTTPException(status.HTTP_400_BAD_REQUEST, detail="Please choose a session to book")
     line = {"item_id": body.item_id, "preferred_date": body.preferred_date, "preferred_time": body.preferred_time}
-    return await _start_checkout(await _account_buyer(user, backend), [line], "direct", catalog, repo, razorpay, body.attribution)
+    return await _start_checkout(await _account_buyer(user, backend), [line], "direct", catalog, repo, razorpay,
+                                 body.attribution, body.timezone)
 
 
 @router.post("/checkout/guest", dependencies=[Depends(rate_limit("checkout", 20, 600))])
@@ -194,7 +207,7 @@ async def checkout_guest(
     if len(body.full_name) < 2 and any((catalog.get(i["item_id"]) or {}).get("requires_schedule") for i in lines):
         raise HTTPException(status.HTTP_400_BAD_REQUEST, detail="Please add your name so we know who the session is for")
     buyer = Buyer(email=body.email, name=body.full_name, phone=body.phone)
-    return await _start_checkout(buyer, lines, "cart", catalog, repo, razorpay, body.attribution)
+    return await _start_checkout(buyer, lines, "cart", catalog, repo, razorpay, body.attribution, body.timezone)
 
 
 def _order_view(order: dict, items: list[dict], catalog: CatalogRepo | None = None) -> dict:
@@ -286,5 +299,5 @@ async def availability(day: date = Query(alias="date"), repo: OrdersRepo = Depen
     today = today_sgt()
     if day < today or day > today + timedelta(days=BOOKING_WINDOW_DAYS):
         raise HTTPException(status.HTTP_400_BAD_REQUEST, detail=f"Choose a date within the next {BOOKING_WINDOW_DAYS} days")
-    unavailable = set(await run_in_threadpool(repo.unavailable_slots, day.isoformat()))
+    unavailable = {*await run_in_threadpool(repo.unavailable_slots, day.isoformat()), *closed_slots(day)}
     return {"date": day.isoformat(), "slots": [{"time": s, "available": s not in unavailable} for s in SLOTS]}
