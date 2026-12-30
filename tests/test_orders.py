@@ -446,3 +446,13 @@ def test_checkout_records_where_the_buyer_came_from(ctx):
     assert order["channel"] == "instagram" and order["attribution"] == {"source": "instagram", "campaign": "numbersayso"}
     fill_cart(ctx, {"item_id": "book-1"})
     assert ctx.post("/checkout").status_code == 200 and "channel" not in ctx.repo.orders[1]
+
+
+@pytest.mark.parametrize("timezone, shown", [("Europe/London", True), ("Asia/Singapore", False), ("Nowhere/AtAll", False), (None, False)])
+def test_session_email_shows_the_customers_own_time(ctx, timezone, shown):
+    r = ctx.post("/checkout/session", json={"item_id": "svc-n", "preferred_date": future(), "preferred_time": "1:00 AM", "timezone": timezone})
+    assert r.status_code == 200
+    assert ("timezone" in ctx.repo.orders[0].get("attribution", {})) is (bool(shown) or timezone == "Asia/Singapore")
+    verify(ctx, r.json())
+    html = ctx.sent[0]["html"]
+    assert "1:00 AM Singapore time" in html and ("your time: " in html and "PM in London" in html) is shown

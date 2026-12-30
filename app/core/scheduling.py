@@ -31,7 +31,7 @@ def closed_slots(day: date, now: datetime | None = None) -> set[str]:
     if not is_open_day(day):
         return set(SLOTS)
     now = now or datetime.now(TIMEZONE)
-    return {s for s in SLOTS if datetime.combine(day, datetime.strptime(s, "%I:%M %p").time(), TIMEZONE) <= now}
+    return {s for s in SLOTS if slot_start(day, s) <= now}
 
 
 def validate_preferred_slot(preferred_date: date | None, preferred_time: str | None, today: date | None = None) -> None:
@@ -47,3 +47,27 @@ def validate_preferred_slot(preferred_date: date | None, preferred_time: str | N
         raise ValueError(f"Sessions can be booked up to {BOOKING_WINDOW_DAYS} days ahead")
     if not is_open_day(preferred_date):
         raise ValueError("Readings are on Tuesdays and Thursdays. Please choose one of those days")
+
+
+def known_timezone(name: object) -> str:
+    """`name` if it is a real time zone such as "Europe/London", else ""."""
+    try:
+        return str(name) if name and ZoneInfo(str(name)) else ""
+    except (ValueError, OSError, KeyError):
+        return ""
+
+
+def slot_start(day: date, slot: str) -> datetime:
+    return datetime.combine(day, datetime.strptime(slot, "%I:%M %p").time(), TIMEZONE)
+
+
+def customer_time(day: date, slot: str, timezone: str) -> str:
+    """The same moment on the customer's own clock ("Mon 04 Jan 2027, 5:00 PM in London"); "" if unknown or the same as Singapore's."""
+    if not known_timezone(timezone):
+        return ""
+    start = slot_start(day, slot)
+    local = start.astimezone(ZoneInfo(timezone))
+    if local.utcoffset() == start.utcoffset():
+        return ""
+    clock = local.strftime("%I:%M %p").lstrip("0")
+    return f"{local.strftime('%a %d %b %Y')}, {clock} in {timezone.split('/')[-1].replace('_', ' ')}"

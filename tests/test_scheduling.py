@@ -2,7 +2,8 @@ from datetime import date, datetime
 
 import pytest
 
-from app.core.scheduling import SLOTS, TIMEZONE, closed_slots, current_blocks, validate_preferred_slot
+from app.core.scheduling import SLOTS, TIMEZONE, closed_slots, current_blocks, customer_time, validate_preferred_slot
+from app.modules.admin.repo import booking_view
 
 TUESDAY, FRIDAY, THURSDAY = date(2027, 1, 5), date(2027, 1, 8), date(2027, 1, 7)
 EARLIER = datetime(2027, 1, 1, tzinfo=TIMEZONE)
@@ -29,3 +30,18 @@ def test_booking_a_closed_day_or_retired_time_is_refused():
 def test_blocks_from_the_old_timetable_no_longer_count():
     assert current_blocks(["11:00 AM", "2:00 PM", "5:00 PM", "7:00 PM", "9:00 PM"]) == []
     assert current_blocks(["11:00 AM"]) == ["11:00 AM"]
+
+
+def test_customer_time_shows_their_own_day_and_clock():
+    assert customer_time(TUESDAY, "1:00 AM", "Europe/London") == "Mon 04 Jan 2027, 5:00 PM in London"
+    assert customer_time(TUESDAY, "10:00 PM", "America/New_York") == "Tue 05 Jan 2027, 9:00 AM in New York"
+    assert customer_time(date(2027, 7, 6), "1:00 AM", "Europe/London") == "Mon 05 Jul 2027, 6:00 PM in London"  # summer time
+    assert customer_time(TUESDAY, "1:00 AM", "Asia/Kolkata") == "Mon 04 Jan 2027, 10:30 PM in Kolkata"
+    for same_or_unknown in ("Asia/Singapore", "Asia/Kuala_Lumpur", "", "Not/AZone", "../etc/passwd"):
+        assert customer_time(TUESDAY, "1:00 AM", same_or_unknown) == ""
+
+
+def test_admin_booking_carries_the_customer_time_zone():
+    row = {"id": "b", "order_items": {"orders": {"timezone": "Europe/London"}}}
+    assert booking_view(row) == {"id": "b", "customer_timezone": "Europe/London"}
+    assert booking_view({"id": "b", "order_items": None})["customer_timezone"] == ""
