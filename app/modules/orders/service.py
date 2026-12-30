@@ -16,6 +16,7 @@ from fastapi.concurrency import run_in_threadpool
 from app.core.email import send_email
 from app.core.email_templates import purchase_email
 from app.core.logging_setup import log_event
+from app.core.scheduling import customer_time
 from app.modules.catalog.repo import CatalogRepo
 from app.modules.catalog.types import is_deliverable
 from app.modules.downloads.links import EMAIL_LINK_DAYS, download_link
@@ -52,11 +53,13 @@ def build_receipt(order: dict, items: list[dict]) -> dict:
     }
 
 
-def _detail(item: dict) -> str:
+def _detail(item: dict, timezone: str = "") -> str:
     if not item.get("preferred_date"):
         return ""
-    day = date.fromisoformat(str(item["preferred_date"])).strftime("%d %b %Y")
-    return f"{day}, {item['preferred_time']} SGT (to be confirmed)"
+    day = date.fromisoformat(str(item["preferred_date"]))
+    theirs = customer_time(day, item["preferred_time"], timezone)
+    return (f"{day.strftime('%a %d %b %Y')}, {item['preferred_time']} Singapore time"
+            + (f" - your time: {theirs}" if theirs else "") + " (to be confirmed)")
 
 
 def _emailed_link(line: dict, current: dict) -> str:
@@ -74,11 +77,11 @@ async def send_purchase_confirmation(repo: OrdersRepo, catalog: CatalogRepo, ord
         if not claimed:
             return False
         await run_in_threadpool(catalog.all_active)
-        lines = []
+        lines, timezone = [], (order.get("attribution") or {}).get("timezone", "")
         for i in items:
             current = catalog.get(i["item_id"]) or {}
             lines.append({"item_id": i["item_id"], "type": i["type"], "title": i["title"], "subtitle": i.get("subtitle") or "",
-                          "pdf_url": _emailed_link(i, current), "detail": _detail(i)})
+                          "pdf_url": _emailed_link(i, current), "detail": _detail(i, timezone)})
         subject, html = purchase_email(order.get("customer_name") or "there", lines, money(order["total_minor"], order["currency"]),
                                        build_receipt(order, items))
         await send_email(to=order["email"], subject=subject, html=html, kind="purchase")

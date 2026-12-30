@@ -16,7 +16,7 @@ from app.core.email import EmailError
 from app.core.logging_setup import log_event
 from app.core.passwords import validate_password
 from app.core.rate_limit import rate_limit
-from app.core.scheduling import SLOTS
+from app.core.scheduling import OPEN_WEEKDAYS, SLOTS, current_blocks
 from app.modules.admin import newsletter as nl
 from app.modules.admin.repo import AdminRepo, get_admin_repo
 from app.modules.admin.team import Team, get_team
@@ -320,7 +320,9 @@ async def update_booking(booking_id: str, body: BookingUpdate, repo: AdminRepo =
 async def list_availability(since: date, until: date, repo: AdminRepo = Depends(get_admin_repo)):
     if until < since or (until - since).days > 120:
         raise HTTPException(status.HTTP_400_BAD_REQUEST, detail="Choose a range of at most 120 days")
-    return {"days": await run_in_threadpool(repo.list_availability, since.isoformat(), until.isoformat())}
+    rows = await run_in_threadpool(repo.list_availability, since.isoformat(), until.isoformat())
+    days = [{**r, "blocked_slots": current_blocks(r["blocked_slots"])} for r in rows]
+    return {"days": days, "slots": SLOTS, "open_weekdays": OPEN_WEEKDAYS}
 
 
 @router.put("/availability/{day}")

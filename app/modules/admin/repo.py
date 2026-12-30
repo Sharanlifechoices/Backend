@@ -3,10 +3,27 @@
 from __future__ import annotations
 
 import re
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 from typing import Optional
 
+from app.core.scheduling import slot_start
 from app.core.supabase_client import get_service_client
+
+# A booking with the time zone its buyer paid from (stored on the order, see orders/router.py)
+_BOOKING = "*, order_items(orders(timezone:attribution->>timezone))"
+
+
+def booking_view(row: dict) -> dict:
+    order = (row.get("order_items") or {}).get("orders") or {}
+    return {**{k: v for k, v in row.items() if k != "order_items"}, "customer_timezone": order.get("timezone") or ""}
+
+
+def _clock_order(row: dict) -> tuple:
+    try:
+        return row["booking_date"], slot_start(date.fromisoformat(row["booking_date"]), row["slot"]).strftime("%H:%M")
+    except ValueError:  # an imported booking with a time written another way
+        return row["booking_date"], ""
+
 
 _PAGE = 1000  # PostgREST returns at most 1000 rows per request
 
@@ -69,7 +86,7 @@ class AdminRepo:
 
     # -- bookings & availability ----------------------------------------------------
     def list_bookings(self, status: Optional[str], since: Optional[str], until: Optional[str], limit: int, offset: int) -> tuple[list[dict], int]:
-        query = self._db.table("bookings").select("*", count="exact")
+        query = self._db.table("bookings").select(_BOOKING, count="exact")
         if status:
             query = query.eq("status", status)
         if since:
@@ -77,7 +94,8 @@ class AdminRepo:
         if until:
             query = query.lte("booking_date", until)
         res = query.order("booking_date").order("slot").range(offset, offset + limit - 1).execute()
-        return res.data, res.count or 0
+        # The database sorts slots as text ("10:00 PM" before "3:00 AM"); put each day in clock order.
+        return [booking_view(b) for b in sorted(res.data, key=_clock_order)], res.count or 0
 
     def update_booking(self, booking_id: str, status: str) -> Optional[dict]:
         rows = self._db.table("bookings").update({"status": status}).eq("id", booking_id).execute().data

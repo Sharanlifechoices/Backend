@@ -294,6 +294,9 @@ def test_booking_status_and_availability_validation(ctx):
     assert ctx.put("/admin/availability/2026-03-01", headers=H, json={"blocked_slots": ["3:33 AM"]}).status_code == 422
     assert ctx.put("/admin/availability/2026-03-01", headers=H, json={"blocked_slots": []}).status_code == 200 and ctx.repo.availability == {}
     assert ctx.get("/admin/availability?since=2026-01-01&until=2027-01-01", headers=H).status_code == 400
+    ctx.repo.availability["2027-01-05"] = ["11:00 AM", "2:00 PM"]  # saved for the old timetable
+    body = ctx.get("/admin/availability?since=2027-01-01&until=2027-01-07", headers=H).json()
+    assert body["days"] == [{"day": "2027-01-05", "blocked_slots": []}] and body["slots"] == SLOTS and body["open_weekdays"] == [1, 3]
 
 
 def test_gallery_admin_and_public_listing(ctx):
