@@ -8,7 +8,7 @@ from fastapi.testclient import TestClient
 
 from app.core import rate_limit
 from app.core.config import settings
-from app.core.scheduling import SLOTS, today_sgt
+from app.core.scheduling import SLOTS, is_open_day, today_sgt
 from app.main import app
 from app.modules.auth.backend import get_backend
 from app.modules.auth.dependencies import CurrentUser, get_current_user, optional_user
@@ -69,7 +69,10 @@ class FakeRazorpay:
 
 
 def future(days=3):
-    return (today_sgt() + timedelta(days=days)).isoformat()
+    day = today_sgt() + timedelta(days=days)
+    while not is_open_day(day):
+        day += timedelta(days=1)
+    return day.isoformat()
 
 
 def pay_sig(order_id, payment_id, secret=KEY_SECRET):

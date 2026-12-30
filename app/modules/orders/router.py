@@ -19,7 +19,7 @@ from app.core.config import settings
 from app.core.email_templates import BOOK_SUBJECT_SEARCH
 from app.core.logging_setup import log_event
 from app.core.rate_limit import rate_limit
-from app.core.scheduling import BOOKING_WINDOW_DAYS, SLOTS, today_sgt
+from app.core.scheduling import BOOKING_WINDOW_DAYS, SLOTS, closed_slots, today_sgt
 from app.modules.auth.backend import AuthBackend, get_backend
 from app.modules.auth.dependencies import CurrentUser, get_current_user
 from app.modules.cart.repo import CartRepo, get_cart_repo
@@ -84,7 +84,7 @@ async def _start_checkout(
         raise HTTPException(status.HTTP_400_BAD_REQUEST, detail="Items in different currencies cannot be paid together")
 
     for day in {i["preferred_date"] for i in items if i["preferred_date"]}:
-        unavailable = await run_in_threadpool(repo.unavailable_slots, day)
+        unavailable = {*await run_in_threadpool(repo.unavailable_slots, day), *closed_slots(date.fromisoformat(str(day)))}
         if any(i["preferred_time"] in unavailable for i in items if i["preferred_date"] == day):
             raise HTTPException(status.HTTP_409_CONFLICT, detail=f"That time on {day} is no longer available. Please pick another.")
 
@@ -219,5 +219,5 @@ async def availability(day: date = Query(alias="date"), repo: OrdersRepo = Depen
     today = today_sgt()
     if day < today or day > today + timedelta(days=BOOKING_WINDOW_DAYS):
         raise HTTPException(status.HTTP_400_BAD_REQUEST, detail=f"Choose a date within the next {BOOKING_WINDOW_DAYS} days")
-    unavailable = set(await run_in_threadpool(repo.unavailable_slots, day.isoformat()))
+    unavailable = {*await run_in_threadpool(repo.unavailable_slots, day.isoformat()), *closed_slots(day)}
     return {"date": day.isoformat(), "slots": [{"time": s, "available": s not in unavailable} for s in SLOTS]}

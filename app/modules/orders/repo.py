@@ -7,6 +7,7 @@ from typing import Optional
 from uuid import UUID
 
 from app.core.attribution import insert_tolerant
+from app.core.scheduling import current_blocks
 from app.core.supabase_client import get_service_client
 from app.modules.catalog.types import is_deliverable
 
@@ -125,7 +126,7 @@ class OrdersRepo:
         taken = (
             self._db.table("bookings").select("slot").eq("booking_date", day).eq("status", "confirmed").execute().data
         )
-        return sorted({*(blocked[0]["blocked_slots"] if blocked else []), *(b["slot"] for b in taken)})
+        return sorted({*(current_blocks(blocked[0]["blocked_slots"]) if blocked else []), *(b["slot"] for b in taken)})
 
 
 _repo: OrdersRepo | None = None
