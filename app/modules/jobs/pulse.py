@@ -75,6 +75,7 @@ def build_pulse(day: dict, week: dict, ga_day: dict, ga_week: dict, now: datetim
         "sales_by_group_7_days": [{"group": g["group"], "currency": g["currency"], "items": g["items"], "amount": round(g["minor"] / 100, 2)}
                                   for g in (week.get("products") or [])[:8]],
         "lead_sources_7_days": (week.get("sources") or [])[:6],
+        "languages_7_days": week.get("languages") or {},
         "waiting": {"retreat_enquiries_new": week["enquiries"]["by_status"].get("new", 0),
                     "retreat_enquiries_waiting_24h": week["enquiries"]["waiting_24h"],
                     "contact_leads_new": week["contact_leads"]["by_status"].get("new", 0)},
@@ -122,11 +123,12 @@ def pulse_email(p: dict) -> tuple[str, str]:
 
 async def make_pulse(insights_repo, now: datetime) -> dict:
     from app.modules.insights.router import _load  # same totals as the Insights tab
-    from app.modules.insights.service import summarise_health
+    from app.modules.insights.service import merge_languages, summarise_health
     from app.modules.insights import mira
 
     day, week = await asyncio.gather(asyncio.to_thread(_load, insights_repo, 1, now), asyncio.to_thread(_load, insights_repo, 7, now))
     ga_day, ga_week, m = await asyncio.gather(ga4.fetch(1), ga4.fetch(7), mira.fetch(7))
     week["health"] = summarise_health(ga=ga_week, mira=m, whatsapp=week["whatsapp"], **week.pop("_health"))
     day.pop("_health", None)
+    week["languages"] = merge_languages(week["languages"], ga_week)
     return build_pulse(day, week, ga_day, ga_week, now)

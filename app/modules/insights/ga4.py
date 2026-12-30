@@ -30,6 +30,12 @@ EVENTS = ("numbersayso_reading", "numbersayso_buy_book", "whatsapp_click", "emai
 # Pages that count as "the shop" for campaign reporting (any language prefix).
 SHOP_PAGES = r"/(shop|books|courses)(/|$)"
 CACHE_SECONDS = 1800
+# The website's languages: the page address starts with /zh, /ja or /es, anything else is English.
+LANGS = ("en", "zh", "ja", "es")
+_LANG_PAGES = r"^/(zh|ja|es)(/|$)"
+# Counted per language: key in the answer -> GA4 event.
+LANG_EVENTS = {"readings": "numbersayso_reading", "tarot_readings": "tarot_reading", "tarot_video_plays": "tarot_video_play",
+               "sign_language_plays": "sign_language_play"}
 
 _cache: dict[int, tuple[float, dict]] = {}
 _token: tuple[float, str] = (0.0, "")
@@ -62,6 +68,35 @@ async def _report(client: httpx.AsyncClient, token: str, body: dict) -> list[dic
         raise RuntimeError(f"GA4 {resp.status_code}: {resp.text[:200]}")
     rows = resp.json().get("rows") or []
     return [{"d": [v.get("value", "") for v in r.get("dimensionValues", [])], "m": [v.get("value", "0") for v in r.get("metricValues", [])]} for r in rows]
+
+
+def language_of(path: Optional[str]) -> str:
+    """'zh' for /zh and /zh/books, 'en' for every page without a language in its address."""
+    first = (path or "").split("?")[0].strip("/").split("/")[0].lower()
+    return first if first in LANGS[1:] else "en"
+
+
+def _lang_filter(lang: str) -> dict:
+    if lang == "en":  # every public page that is not in another language
+        return {"notExpression": {"filter": {"fieldName": "pagePath", "stringFilter": {"matchType": "PARTIAL_REGEXP", "value": _LANG_PAGES}}}}
+    return {"filter": {"fieldName": "pagePath", "stringFilter": {"matchType": "PARTIAL_REGEXP", "value": f"^/{lang}(/|$)"}}}
+
+
+async def _languages(client: httpx.AsyncClient, token: str, rng: list[dict]) -> list[dict]:
+    """[{language, visitors, views, readings, ...}] in LANGS order. Someone who reads two languages counts once in each."""
+    out = {}
+    for lang in LANGS:
+        rows = await _report(client, token, {"dateRanges": rng, "metrics": [{"name": "activeUsers"}, {"name": "screenPageViews"}],
+                                             "dimensionFilter": _lang_filter(lang)})
+        m = rows[0]["m"] if rows else ["0", "0"]
+        out[lang] = {"language": lang, "visitors": int(m[0]), "views": int(m[1]), **{k: 0 for k in LANG_EVENTS}}
+    events = await _report(client, token, {"dateRanges": rng, "dimensions": [{"name": "eventName"}, {"name": "pagePath"}],
+                                           "metrics": [{"name": "eventCount"}], "limit": 10000,
+                                           "dimensionFilter": {"filter": {"fieldName": "eventName", "inListFilter": {"values": list(LANG_EVENTS.values())}}}})
+    keys = {v: k for k, v in LANG_EVENTS.items()}
+    for r in events:
+        out[language_of(r["d"][1])][keys[r["d"][0]]] += int(r["m"][0])
+    return list(out.values())
 
 
 def channel_label(ga_channel: str) -> str:
@@ -131,6 +166,11 @@ async def fetch(days: int) -> dict:
             except Exception as exc:
                 log_event(_log, "ga4 extra report failed", {"error": str(exc)[:200]}, level=logging.WARNING)
                 wiztec, tarot, campaigns, shop = [], [], [], []
+            try:
+                languages = await _languages(client, token, rng)
+            except Exception as exc:
+                log_event(_log, "ga4 language report failed", {"error": str(exc)[:200]}, level=logging.WARNING)
+                languages = None  # not counted, which is not the same as nobody came
     except Exception as exc:
         log_event(_log, "ga4 report failed", {"error": str(exc)[:200]}, level=logging.WARNING)
         return {"configured": True, "error": "Google Analytics did not answer. Check the property id and that the service account is a Viewer."}
@@ -148,6 +188,7 @@ async def fetch(days: int) -> dict:
         # /tarot and /free-tarot page views (any language), excluding the course page /courses/tarot
         "tarot_visits": sum(int(r["m"][0]) for r in tarot if "/courses/" not in r["d"][0]),
         "campaigns": campaign_rows(campaigns, shop),
+        "languages": languages,
     }
     _cache[days] = (time.time() + CACHE_SECONDS, out)
     return out

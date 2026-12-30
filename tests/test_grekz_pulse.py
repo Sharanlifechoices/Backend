@@ -58,6 +58,7 @@ def test_pulse_goes_once_a_day_with_totals_only(offline, monkeypatch):
     log = FakeLog()
     out = run(FakeInsightsRepo(), log)
     assert out["grekz_pulse"]["sent"] == 1
+    assert "languages_7_days" in offline[0]["html"]
     mail = offline[0]
     assert mail["to"] == "owner@example.com" and mail["subject"].startswith("GREKZ daily pulse - ")
     assert "GREKZ-PULSE-JSON" in mail["html"] and "Last 7 days" in mail["html"]

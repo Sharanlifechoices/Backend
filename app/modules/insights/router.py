@@ -12,7 +12,7 @@ from app.core.admin_auth import require_admin
 from app.core.rate_limit import rate_limit
 from app.modules.insights import ga4, mira
 from app.modules.insights.repo import InsightsRepo, get_insights_repo
-from app.modules.insights.service import merge_campaigns, summarise, summarise_health, summarise_whatsapp
+from app.modules.insights.service import merge_campaigns, merge_languages, summarise, summarise_health, summarise_whatsapp
 from app.modules.whatsapp import service as wa
 
 router = APIRouter(prefix="/admin", tags=["admin"], dependencies=[Depends(require_admin), Depends(rate_limit("admin", 300, 60))])
@@ -71,6 +71,7 @@ async def build_insights(repo: InsightsRepo, days: int, now: datetime) -> dict:
     out["setup"].update(ga4=ga.get("configured", False) and "error" not in ga, mira=m.get("configured", False) and "error" not in m,
                         whatsapp=out["whatsapp"].get("configured", False) and "error" not in out["whatsapp"])
     out["campaigns"] = merge_campaigns(out["campaigns"], ga)
+    out["languages"] = merge_languages(out["languages"], ga)
     out["wiztec"] = {"leads": out["kpis"]["wiztec_leads"]["value"], "leads_previous": out["kpis"]["wiztec_leads"]["previous"],
                      **({k: ga.get(k) for k in ("wiztec_visits", "wiztec_visitors")} if ga.get("configured") and "error" not in ga else {}),
                      **({"pitch_plays": ga["events"].get("wiztec_pitch_play", 0),

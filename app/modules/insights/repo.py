@@ -35,10 +35,10 @@ class InsightsRepo:
                 return rows
 
     def _with_channel(self, table: str, cols: str, build) -> list[dict]:
-        """Read `cols, channel, campaign` (the utm_campaign from the stored first visit); before migration 0018
+        """Read `cols, channel, campaign` (the utm_campaign) and `landing` (the first page, for its language) from the stored first visit; before migration 0018
         the columns are missing, so read without them."""
         try:
-            return self._all(lambda: build(self._db.table(table).select(f"{cols}, channel, campaign:attribution->>campaign")))
+            return self._all(lambda: build(self._db.table(table).select(f"{cols}, channel, campaign:attribution->>campaign, landing:attribution->>landing")))
         except APIError:
             self.has_lead_sources = False
             return self._all(lambda: build(self._db.table(table).select(cols)))
@@ -61,7 +61,7 @@ class InsightsRepo:
 
     def contact_leads(self, since: Optional[datetime] = None) -> list[dict]:
         def build():
-            q = self._db.table("contact_leads").select("id, email, created_at, status, dob, channel, form, campaign:attribution->>campaign")
+            q = self._db.table("contact_leads").select("id, email, created_at, status, dob, channel, form, campaign:attribution->>campaign, landing:attribution->>landing")
             return (q.gte("created_at", _iso(since)) if since else q).order("created_at")
         try:
             return self._all(build)
