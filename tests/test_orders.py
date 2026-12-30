@@ -14,6 +14,7 @@ from app.modules.auth.backend import get_backend
 from app.modules.auth.dependencies import CurrentUser, get_current_user, optional_user
 from app.modules.cart.repo import get_cart_repo
 from app.modules.catalog.repo import get_catalog_repo
+from app.modules.orders.repo import OrdersRepo
 from app.modules.orders import service
 from app.modules.orders.razorpay import RazorpayError, get_razorpay
 
@@ -456,3 +457,21 @@ def test_session_email_shows_the_customers_own_time(ctx, timezone, shown):
     verify(ctx, r.json())
     html = ctx.sent[0]["html"]
     assert "1:00 AM Singapore time" in html and ("your time: " in html and "PM in London" in html) is shown
+
+
+@pytest.mark.parametrize("status, open_again", [("pending", False), ("confirmed", False), ("cancelled", True)])
+def test_a_paid_slot_closes_until_the_booking_is_cancelled(status, open_again):
+    """The real repo's query, over a stand-in for the database."""
+    tables = {"availability": [], "bookings": [{"booking_date": "2027-01-05", "slot": "1:00 PM", "status": status}]}
+
+    class Query:
+        def __init__(self, rows): self.data = rows
+        def select(self, *_): return self
+        def limit(self, *_): return self
+        def execute(self): return self
+        def eq(self, k, v): return Query([r for r in self.data if r[k] == v])
+        def neq(self, k, v): return Query([r for r in self.data if r[k] != v])
+
+    repo = object.__new__(OrdersRepo)
+    repo._db = type("Db", (), {"table": lambda self, name: Query(tables[name])})()
+    assert repo.unavailable_slots("2027-01-05") == ([] if open_again else ["1:00 PM"])
