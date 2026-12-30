@@ -11,6 +11,7 @@ from typing import Iterable, Optional
 from zoneinfo import ZoneInfo
 
 from app.core.dates import karmic, parse_ts
+from app.modules.insights.ga4 import LANG_EVENTS, LANGS, language_of
 from app.modules.leads.followup import is_waiting
 from app.modules.people.service import dobs_by_email, norm_email
 
@@ -105,6 +106,25 @@ def leads_by_number(contacts: list[dict], paid: list[dict], profiles: list[dict]
     people, buyers = split(contacts), split(paid)
     return {"numbers": [{"number": n, "people": people[n], "buyers": buyers[n]} for n in range(1, 10)],
             "unknown": {"people": people[None], "buyers": buyers[None]}}
+
+
+def language_totals(contacts: list[dict], paid: list[dict]) -> dict:
+    """New contacts and paid orders by the language of the first page the person opened (from the stored first visit).
+    Rows without a stored first page are counted as not recorded."""
+    out = {k: {"language": k, "contacts": 0, "orders": 0} for k in LANGS}
+    unknown = {"contacts": 0, "orders": 0}
+    for key, rows in (("contacts", contacts), ("orders", paid)):
+        for r in rows:
+            page = (r.get("landing") or "").strip()
+            (out[language_of(page)] if page else unknown)[key] += 1
+    return {"languages": list(out.values()), "not_recorded": unknown}
+
+
+def merge_languages(db: dict, ga: dict) -> dict:
+    """Google Analytics numbers next to our own, per language. Without Google Analytics those stay None (not zero)."""
+    seen = {r["language"]: r for r in (ga.get("languages") or [])}
+    keys = ("visitors", "views", *LANG_EVENTS)
+    return {**db, "analytics": bool(seen), "languages": [{**r, **{k: (seen.get(r["language"]) or {}).get(k) for k in keys}} for r in db["languages"]]}
 
 
 def product_group(line: dict) -> str:
@@ -296,6 +316,7 @@ def summarise(
         "enquiries": {"by_status": {s: status_counts.get(s, 0) for s in ("new", "replied", "booked", "closed")}, "waiting_24h": waiting},
         "contact_leads": {"by_status": {s: lead_status.get(s, 0) for s in ("new", "replied", "customer", "closed")}, "waiting_24h": leads_waiting},
         "campaigns": campaigns,
+        "languages": language_totals(p_now + e_now + l_now, paid_now),
     }
 
 

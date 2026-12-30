@@ -1,5 +1,6 @@
 """Insights tab, Contact Us leads, lead sources, email log and receipts."""
 
+import asyncio
 import json
 from datetime import datetime, timedelta, timezone
 
@@ -14,7 +15,7 @@ from app.core.email_templates import purchase_email
 from app.main import app
 from app.modules.insights import ga4, mira
 from app.modules.insights.repo import get_insights_repo
-from app.modules.insights.service import karmic, merge_campaigns, summarise, summarise_health
+from app.modules.insights.service import karmic, language_totals, merge_campaigns, merge_languages, summarise, summarise_health
 from app.modules.leads.repo import get_leads_repo
 from app.modules.orders.service import build_receipt, receipt_number
 
@@ -388,3 +389,41 @@ def test_ga4_campaign_rows_join_shop_views():
     rows_ = ga4.campaign_rows([{"d": ["numbersayso"], "m": ["30"]}], [{"d": ["numbersayso", "/shop"], "m": ["5"]},
                                                                       {"d": ["numbersayso", "/zh/books/3"], "m": ["2"]}, {"d": ["yoga", "/shop"], "m": ["1"]}])
     assert rows_ == [{"campaign": "numbersayso", "sessions": 30, "shop_views": 7}, {"campaign": "yoga", "sessions": 0, "shop_views": 1}]
+
+
+# ---- languages -----------------------------------------------------------------------------
+@pytest.mark.parametrize("path,lang", [
+    ("/", "en"), ("", "en"), (None, "en"), ("/books", "en"), ("/zh", "zh"), ("/zh/tarot", "zh"), ("/ja/", "ja"), ("/es/books?x=1", "es"),
+    ("/esoteric", "en"),
+])
+def test_language_of_a_page(path, lang):
+    assert ga4.language_of(path) == lang
+
+
+def test_languages_count_contacts_and_orders_by_first_page():
+    out = language_totals([{"landing": "/zh/tarot"}, {"landing": "/books"}, {"landing": None}, {}], [{"landing": "/zh"}])
+    by = {r["language"]: r for r in out["languages"]}
+    assert (by["zh"]["contacts"], by["zh"]["orders"], by["en"]["contacts"], by["es"]["contacts"]) == (1, 1, 1, 0)
+    assert out["not_recorded"] == {"contacts": 2, "orders": 0}
+
+
+def test_languages_without_google_analytics_are_empty_not_zero():
+    out = merge_languages(language_totals([{"landing": "/ja"}], []), {"configured": False})
+    assert out["analytics"] is False
+    assert all(r["visitors"] is None for r in out["languages"])
+
+
+def test_ga_languages_report(monkeypatch):
+    async def fake(client, token, body):
+        if body.get("dimensions"):
+            return [{"d": ["tarot_reading", "/es/free-tarot"], "m": ["3"]}, {"d": ["sign_language_play", "/tarot"], "m": ["2"]}]
+        f = body["dimensionFilter"]
+        return [] if "ja" in json.dumps(f) and "notExpression" not in f else [{"d": [], "m": ["7", "20"]}]
+    monkeypatch.setattr(ga4, "_report", fake)
+    rows = asyncio.run(ga4._languages(None, "t", []))
+    by = {r["language"]: r for r in rows}
+    assert [r["language"] for r in rows] == ["en", "zh", "ja", "es"]
+    assert by["en"]["visitors"] == 7 and by["ja"]["visitors"] == 0
+    assert by["es"]["tarot_readings"] == 3 and by["en"]["sign_language_plays"] == 2
+    merged = merge_languages(language_totals([], []), {"languages": rows})
+    assert merged["analytics"] and merged["languages"][0]["views"] == 20
