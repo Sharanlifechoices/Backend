@@ -1,0 +1,288 @@
+"""Mira on WhatsApp (session bookings only): whom she answers, what her tools do, and the payment-link webhook."""
+
+import asyncio
+import hashlib
+import hmac
+import json
+from datetime import timedelta
+
+import pytest
+from fastapi.testclient import TestClient
+
+from app.core.config import settings
+from app.core.scheduling import SLOTS, is_open_day, today_sgt
+from app.main import app
+from app.modules.catalog.repo import get_catalog_repo
+from app.modules.mira import access, brain, service, tools
+from app.modules.mira.prompt import system_prompt
+from app.modules.mira.tools import Context
+from app.modules.orders import service as orders_service
+from app.modules.whatsapp.service import customer_text
+from tests.test_orders import CATALOG, WEBHOOK_SECRET, FakeCatalog
+
+PHONE = "+6591234567"
+START = access.START_TEXT
+
+
+def day(n=1):
+    """The n-th open day after today (every slot still ahead), as YYYY-MM-DD."""
+    ahead = [d for d in (today_sgt() + timedelta(days=k) for k in range(1, 31)) if is_open_day(d)]
+    return ahead[n - 1].isoformat()
+
+
+class FakeMiraRepo:
+    def __init__(self, sharan=False, handover=False, bookings=()):
+        self.rows, self.sharan, self.handover, self.bookings = [], sharan, handover, list(bookings)
+
+    def chat_is_open(self, contact):
+        return any(r["role"] == "assistant" for r in self.history(contact))
+
+    def coming_bookings(self, phone):
+        return [b for b in self.bookings if access.same_person(phone, b["phone"])]
+
+    def history(self, contact):
+        return [r for r in self.rows if r["contact"] == contact]
+
+    def add(self, contact, role, content):
+        self.rows.append({"contact": contact, "role": role, "content": content})
+
+    def sharan_replied_since(self, contact, since):
+        return self.sharan
+
+    def handed_over_since(self, contact, since):
+        return self.handover
+
+
+class FakeLinks:
+    def __init__(self):
+        self.calls = []
+
+    async def create_payment_link(self, amount, currency, reference_id, description, customer, expire_by, notes):
+        self.calls.append({"amount": amount, "currency": currency, "reference_id": reference_id, "customer": customer})
+        return {"id": "plink_1", "short_url": "https://rzp.io/rzp/abc"}
+
+
+@pytest.fixture
+def on(monkeypatch):
+    for k, v in (("mira_whatsapp", "on"), ("telnyx_api_key", "t"), ("anthropic_api_key", "a"),
+                 ("whatsapp_business_number", "+6589220656"), ("mira_notify_emails", "team@x.com")):
+        monkeypatch.setattr(settings, k, v)
+    sent, mails = [], []
+
+    async def fake_send(to, text):
+        sent.append((to, text))
+
+    async def fake_mail(**kw):
+        mails.append(kw)
+
+    monkeypatch.setattr(service, "send_text", fake_send)
+    monkeypatch.setattr(tools, "send_email", fake_mail)
+    return sent, mails
+
+
+def context(orders_repo, mira=None):
+    return Context(phone=PHONE, catalog=FakeCatalog(), orders=orders_repo, razorpay=FakeLinks(), mira=mira or FakeMiraRepo())
+
+
+def booked(**over):
+    return {"service_title": "Numerology Session", "booking_date": "2027-01-05", "slot": "1:00 AM", "status": "pending", "phone": PHONE, **over}
+
+
+def model_says(monkeypatch, *answers):
+    """Each answer is either text or a list of (tool, input) calls."""
+    queue, seen = list(answers), []
+
+    async def fake_call(messages):
+        seen.append(messages)
+        a = queue.pop(0)
+        if isinstance(a, str):
+            return {"content": [{"type": "text", "text": a}]}
+        return {"content": [{"type": "tool_use", "id": f"t{n}", "name": t, "input": i} for n, (t, i) in enumerate(a)]}
+
+    monkeypatch.setattr(brain, "_call", fake_call)
+    return seen
+
+
+# ---- when Mira speaks -----------------------------------------------------------------------
+def test_customer_text_reads_only_new_customer_texts():
+    env = {"data": {"event_type": "message.received", "payload": {"type": "WHATSAPP", "from": {"phone_number": PHONE},
+                                                                   "body": {"type": "text", "text": {"body": " Hi Mira "}}}}}
+    assert customer_text(env) == (PHONE, "Hi Mira")
+    env["data"]["event_type"] = "message.echo"
+    assert customer_text(env) is None
+
+
+def test_off_by_default(orders_repo):
+    assert asyncio.run(service.handle_message(PHONE, START, FakeMiraRepo(), context(orders_repo))) is None
+
+
+def test_quiet_while_sharan_is_chatting_or_after_handover(on, monkeypatch, orders_repo):
+    sent, _ = on
+    model_says(monkeypatch, "hi")
+    for repo in (FakeMiraRepo(sharan=True), FakeMiraRepo(handover=True)):
+        assert asyncio.run(service.handle_message(PHONE, START, repo, context(orders_repo))) is None
+    assert asyncio.run(service.handle_message("+65 8922 0656", "note to self", FakeMiraRepo(), context(orders_repo))) is None
+    assert sent == []
+
+
+def test_replies_and_remembers(on, monkeypatch, orders_repo):
+    sent, _ = on
+    seen = model_says(monkeypatch, "Namaste! I'm Mira.", "Of course.")
+    repo = FakeMiraRepo()
+    asyncio.run(service.handle_message(PHONE, START, repo, context(orders_repo)))
+    asyncio.run(service.handle_message(PHONE, "can you help?", repo, context(orders_repo)))
+    assert sent == [(PHONE, "Namaste! I'm Mira."), (PHONE, "Of course.")]
+    assert [m["role"] for m in seen[1]] == ["user", "assistant", "user"]
+
+
+def test_model_failure_sends_a_kind_fallback(on, monkeypatch, orders_repo):
+    sent, _ = on
+
+    async def boom(messages):
+        raise brain.BrainError("down")
+
+    monkeypatch.setattr(brain, "_call", boom)
+    asyncio.run(service.handle_message(PHONE, START, FakeMiraRepo(), context(orders_repo)))
+    assert sent and sent[0][1] == brain.FALLBACK
+
+
+def test_silent_with_everyone_who_is_not_booking(on, monkeypatch, orders_repo):
+    """Sharan's own number: friends and family get no answer, nothing is stored and Claude never sees the text."""
+    sent, _ = on
+    seen = model_says(monkeypatch)
+    repo = FakeMiraRepo(bookings=[booked(phone="+6590000000")])
+    for text in ("Hey, dinner tonight?", "Mira, qué bonito", "reading a good book"):
+        assert asyncio.run(service.handle_message(PHONE, text, repo, context(orders_repo, repo))) is None
+    assert (sent, repo.rows, seen) == ([], [], [])
+
+
+def test_answers_a_person_with_a_coming_session(on, monkeypatch, orders_repo):
+    sent, _ = on
+    seen = model_says(monkeypatch, [("my_booking", {"timezone": "Europe/London"})], "See you then.")
+    repo = FakeMiraRepo(bookings=[booked(), booked(phone="+6590000000", service_title="Someone else")])
+    asyncio.run(service.handle_message(PHONE, "when is my session?", repo, context(orders_repo, repo)))
+    told = json.loads(seen[1][-1]["content"][0]["content"])["coming_sessions"]
+    assert told == [{"session": "Numerology Session", "status": "paid, waiting to be confirmed",
+                     "when": "Tue 05 Jan 2027, 1:00 AM Singapore time (Mon 04 Jan 2027, 5:00 PM in London)"}]
+    assert sent == [(PHONE, "See you then.")]
+
+
+@pytest.mark.parametrize("saved, same", [
+    ("+65 9123 4567", True), ("91234567", True), ("6591234567", True), ("0065 9123-4567", True),
+    ("+47 91234567", False), ("4791234567", False), ("+91234567", False), ("+6591234568", False), ("1234567", False), ("", False),
+])
+def test_booking_details_need_the_same_full_number(saved, same):
+    assert access.same_person(PHONE, saved) is same
+
+
+def test_eight_digits_without_a_country_code_are_not_a_foreign_number():
+    assert access.same_person("+4791234567", "91234567") is False
+
+
+def test_ask_mira_link_only_while_she_is_on(monkeypatch):
+    client = TestClient(app)
+    assert client.get("/mira/whatsapp").json() == {"url": ""}
+    for k in ("telnyx_api_key", "anthropic_api_key"):
+        monkeypatch.setattr(settings, k, "x")
+    monkeypatch.setattr(settings, "mira_whatsapp", "on")
+    url = client.get("/mira/whatsapp").json()["url"]
+    assert url.startswith("https://wa.me/6589220656?text=Hi%20Mira") and url.endswith("%23reading")
+    assert access.asked_for_mira(START)
+
+
+# ---- tools ----------------------------------------------------------------------------------
+def test_only_session_tools_and_only_sessions(orders_repo):
+    assert {t["name"] for t in tools.TOOLS} == set(tools.RUN) == {
+        "list_sessions", "open_times", "create_payment", "my_booking", "pass_to_sharan"}
+    assert [i["item_id"] for i in asyncio.run(tools.list_sessions(context(orders_repo)))["sessions"]] == ["svc-n"]
+    assert "Tuesdays and Thursdays" in system_prompt() and "EUR" not in system_prompt()
+
+
+def test_open_times_on_both_clocks(orders_repo):
+    ctx = context(orders_repo)
+    orders_repo.blocked[day()] = [SLOTS[0]]
+    out = asyncio.run(tools.open_times(ctx, timezone="Asia/Tokyo", date=day()))["days"][0]
+    assert [o["time"] for o in out["open"]] == SLOTS[1:] and "4:00 AM in Tokyo" in out["open"][0]["their_time"]
+    days = asyncio.run(tools.open_times(ctx, timezone="Asia/Singapore"))["days"]
+    assert len(days) == 4 and all(d["singapore_day"][:3] in ("Tue", "Thu") for d in days)
+    assert days[-1]["open"][0]["their_time"] == "same as Singapore"
+    assert "error" in asyncio.run(tools.open_times(ctx, timezone="Mars/Base"))
+    closed = next(d for d in (today_sgt() + timedelta(days=k) for k in range(1, 5)) if not is_open_day(d)).isoformat()
+    assert "Tuesdays" in asyncio.run(tools.open_times(ctx, timezone="Asia/Tokyo", date=closed))["error"]
+
+
+def pay(ctx, **over):
+    return asyncio.run(tools.create_payment(ctx, **{"item_id": "svc-n", "date": day(), "time": SLOTS[0], "timezone": "Europe/London",
+                                                    "name": "Asha", "email": "a@x.com", **over}))
+
+
+def test_books_a_session_with_a_payment_link(on, monkeypatch, orders_repo):
+    sent, _ = on
+    ctx = context(orders_repo)
+    model_says(monkeypatch, [("open_times", {"timezone": "Europe/London"})],
+               [("create_payment", {"item_id": "svc-n", "date": day(), "time": SLOTS[1], "timezone": "Europe/London",
+                                    "name": "Asha", "email": "ASHA@x.com"})],
+               "Here is your link: https://rzp.io/rzp/abc")
+    asyncio.run(service.handle_message(PHONE, START, FakeMiraRepo(), ctx))
+    order = orders_repo.orders[0]
+    assert order["source"] == "whatsapp" and order["phone"] == PHONE and order["email"] == "asha@x.com"
+    assert order["total_minor"] == 9600 and order["channel"] == "whatsapp" and order["razorpay_payment_link_id"] == "plink_1"
+    assert order["attribution"]["timezone"] == "Europe/London"
+    assert ctx.razorpay.calls[0]["reference_id"] == order["id"] and sent[0][1].endswith("abc")
+
+
+def test_payment_refuses_taken_or_closed_times_other_items_and_missing_details(orders_repo):
+    ctx = context(orders_repo)
+    orders_repo.blocked[day()] = [SLOTS[0]]
+    assert "no longer open" in pay(ctx)["error"]
+    for bad in ({"item_id": "book-1", "time": SLOTS[1]}, {"item_id": "retreat"}, {"email": "nope"}, {"name": " "},
+                {"date": (today_sgt() + timedelta(days=60)).isoformat()}, {"time": "2:00 PM"}, {"timezone": ""}):
+        assert "error" in pay(ctx, **bad), bad
+    assert orders_repo.orders == []
+
+
+def test_pass_to_sharan(on, monkeypatch, orders_repo):
+    _, mails = on
+    model_says(monkeypatch, [("pass_to_sharan", {"reason": "wants to move the session"})], "The team will reply here.")
+    repo = FakeMiraRepo()
+    asyncio.run(service.handle_message(PHONE, START, repo, context(orders_repo, repo)))
+    assert repo.rows[-1]["content"]["handover"] is True
+    assert (mails[-1]["kind"], mails[-1]["to"]) == ("mira-handover", "team@x.com")
+
+
+def test_unknown_tool_and_bad_arguments_do_not_crash(orders_repo):
+    ctx = context(orders_repo)
+    for name, args in (("nope", {}), ("open_times", {"wrong": 1}), ("open_times", {"timezone": "Asia/Tokyo", "date": "tomorrow"})):
+        assert "error" in asyncio.run(tools.run_tool(ctx, name, args))
+
+
+# ---- payment link webhook ---------------------------------------------------------------------
+def test_payment_link_paid_fulfils_and_confirms_on_whatsapp(on, monkeypatch, orders_repo):
+    sent, _ = on
+    monkeypatch.setattr(settings, "razorpay_webhook_secret", WEBHOOK_SECRET)
+    mails = []
+
+    async def fake_mail(**kw):
+        mails.append(kw)
+
+    monkeypatch.setattr(orders_service, "send_email", fake_mail)
+    monkeypatch.setattr(service, "get_mira_repo", lambda: FakeMiraRepo())
+    pay(context(orders_repo), time=SLOTS[2])
+    order = orders_repo.orders[0]
+    payload = {"event": "payment_link.paid", "payload": {
+        "payment_link": {"entity": {"id": "plink_1", "reference_id": order["id"], "status": "paid"}},
+        "payment": {"entity": {"id": "pay_9", "order_id": "order_rzpL", "amount": 9600, "currency": "SGD"}}}}
+    raw = json.dumps(payload).encode()
+    sig = hmac.new(WEBHOOK_SECRET.encode(), raw, hashlib.sha256).hexdigest()
+    app.dependency_overrides[get_catalog_repo] = lambda: FakeCatalog()
+    try:
+        client = TestClient(app)
+        for _ in range(2):  # Razorpay retries: only one email and one WhatsApp confirmation
+            r = client.post("/webhooks/razorpay", content=raw, headers={"X-Razorpay-Signature": sig, "Content-Type": "application/json"})
+            assert r.json() == {"status": "ok"}
+    finally:
+        app.dependency_overrides.pop(get_catalog_repo, None)
+    assert order["status"] == "paid" and len(orders_repo.bookings) == 1 and len(mails) == 1
+    assert len(sent) == 1 and sent[0][0] == PHONE and "payment is received" in sent[0][1]
+    assert "Singapore time (" in sent[0][1] and "in London)" in sent[0][1]
+    assert "Ask Mira" in mails[0]["html"] and "in London" in mails[0]["html"]

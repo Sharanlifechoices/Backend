@@ -39,6 +39,17 @@ coexistence with the WhatsApp Business app; webhook `POST /webhooks/telnyx`, mig
 message text and no phone numbers: each contact is a keyed hash (`WHATSAPP_HASH_KEY`, else `OTP_SECRET`; changing
 it restarts the "new contacts" count), and that webhook's bodies are never logged. Without these keys the tab says
 "not connected yet".
+Mira on WhatsApp (optional, `app/modules/mira`, migration 0020; personal session bookings only, Sharan 2026-12-30):
+`MIRA_WHATSAPP=on`, `TELNYX_API_KEY` (sends her replies from `WHATSAPP_BUSINESS_NUMBER`, default +6589220656),
+`ANTHROPIC_API_KEY` (`MIRA_MODEL`, default claude-haiku-5-5), `MIRA_NOTIFY_EMAILS` (chats she passes on). The number is
+Sharan's own, so she answers only people who start from an "Ask Mira" link (`GET /mira/whatsapp`, message ending in
+`#reading`), are in a chat with her from the last 3 days, or have a coming session booked with that same phone number
+(`access.same_person`: country code must agree). Nobody else's text is stored or sent to Claude. She offers open Tuesday and
+Thursday times on both clocks, books with a 30-minute Razorpay payment link (orders `source=whatsapp`; enable the
+`payment_link.paid` event on the Razorpay webhook), shows a person their own booking, and passes changes to Sharan's team.
+She stays quiet for `MIRA_QUIET_HOURS` (12) after Sharan writes to that person from the phone app or after she passes a chat
+on. Chat memory (`mira_messages`) is keyed by the hashed contact and deleted after 30 days; chat text is never logged.
+An unpaid link does not hold its time: if two people pay for the same one, both bookings show in the admin panel.
 
 ## API overview
 | Area | Endpoints |
