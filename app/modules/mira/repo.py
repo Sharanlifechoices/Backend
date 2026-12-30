@@ -15,7 +15,15 @@ OPEN_CHAT = timedelta(days=3)  # after this long without Mira, they start again 
 
 def _booking(row: dict) -> dict:
     order = (row.get("order_items") or {}).get("orders") or {}
-    return {**{k: v for k, v in row.items() if k != "order_items"}, "timezone": order.get("timezone") or ""}
+    return {**{k: v for k, v in row.items() if k != "order_items"}, "timezone": order.get("timezone") or "",
+            "reminder_ticked": bool(order.get("reminder"))}
+
+
+def slot_key(booking: dict) -> str:
+    return f"{booking['booking_date']} {booking['slot']}"
+
+
+_SELECT = "*, order_items(orders(timezone:attribution->>timezone, reminder:attribution->>whatsapp_reminder))"
 
 
 class MiraRepo:
@@ -53,10 +61,32 @@ class MiraRepo:
     def coming_bookings(self, phone: str) -> list[dict]:
         """This WhatsApp number's own sessions from today on (Singapore date), soonest first."""
         rows = (
-            self._db.table("bookings").select("*, order_items(orders(timezone:attribution->>timezone))")
+            self._db.table("bookings").select(_SELECT)
             .gte("booking_date", today_sgt().isoformat()).neq("status", "cancelled").order("booking_date").execute().data
         )
         return [_booking(r) for r in rows if same_person(phone, r.get("phone") or "")]
+
+    def bookings_on(self, days: list[str]) -> list[dict]:
+        rows = self._db.table("bookings").select(_SELECT).in_("booking_date", days).neq("status", "cancelled").execute().data
+        return [_booking(r) for r in rows]
+
+    def claim_reminder(self, booking: dict) -> bool:
+        """True for one run only, and only if the session was not moved, cancelled or already reminded meanwhile."""
+        rows = (
+            self._db.table("bookings").update({"reminded_for": slot_key(booking)})
+            .match({"id": booking["id"], "booking_date": booking["booking_date"], "slot": booking["slot"]})
+            .neq("status", "cancelled").neq("reminded_for", slot_key(booking)).execute().data
+        )
+        return bool(rows)
+
+    def release_reminder(self, booking: dict) -> None:
+        self._db.table("bookings").update({"reminded_for": ""}).eq("id", booking["id"]).execute()
+
+    def set_reminder(self, booking_id: str, wanted: bool) -> None:
+        self._db.table("bookings").update({"whatsapp_ok": wanted}).eq("id", booking_id).execute()
+
+    def set_coming(self, booking: dict) -> None:
+        self._db.table("bookings").update({"coming_for": slot_key(booking)}).eq("id", booking["id"]).execute()
 
     def _others(self, booking_id: str, day: str, slot: str) -> list[dict]:
         return (

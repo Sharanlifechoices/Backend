@@ -29,6 +29,7 @@ from app.modules.orders.service import money, receipt_number
 
 _log = logging.getLogger("mira")
 LINK_MINUTES = 30  # short, because an unpaid link does not hold the time for anyone (Razorpay's minimum is 15)
+_NOT_THEIRS = {"error": "No coming booking with that id under this WhatsApp number. Use my_booking."}
 DAYS_SHOWN = 4  # open days returned when no date is asked for
 WHATSAPP = Attribution(source="whatsapp", medium="mira")
 _email = TypeAdapter(EmailStr)
@@ -59,6 +60,11 @@ TOOLS: list[dict] = [
          "booking_id": _BOOKING_ID, "date": _DATE,
          "time": {"type": "string", "enum": SLOTS, "description": "Singapore time, from open_times"}, "timezone": _TIMEZONE},
          "required": ["booking_id", "date", "time"]}},
+    {"name": "set_reminder", "description": "Turn the WhatsApp reminder one hour before a session on or off, only as the person asked or agreed.",
+     "input_schema": {"type": "object", "properties": {"booking_id": _BOOKING_ID, "wanted": {"type": "boolean"}},
+                      "required": ["booking_id", "wanted"]}},
+    {"name": "confirm_coming", "description": "Note that the person said yes, they are coming to this session.",
+     "input_schema": {"type": "object", "properties": {"booking_id": _BOOKING_ID}, "required": ["booking_id"]}},
     {"name": "save_reading_details",
      "description": "Save the details SharanJi needs for the reading. Send only what the person told you; call it again for the rest.",
      "input_schema": {"type": "object", "properties": {
@@ -219,14 +225,40 @@ async def my_booking(ctx: Context, timezone: str = "") -> dict:
         details = await _details(ctx, r)
         out.append({"booking_id": r["id"], "session": r["service_title"], "booked_by": r.get("name") or "", "when": _when(r, timezone),
                     "status": "confirmed" if ok else "paid, but someone else paid for this time first: apologise and help them move to another open time",
-                    "reading_is_for": details.get("name", ""), "still_needed_for_the_reading": _missing(details)})
+                    "reading_is_for": details.get("name", ""), "still_needed_for_the_reading": _missing(details), "whatsapp_reminder": _reminder(r)})
     return {"coming_sessions": out}
+
+
+def _reminder(booking: dict) -> str:
+    if not settings.mira_reminders_enabled:
+        return "not available"
+    if booking.get("whatsapp_ok") is None and not booking.get("reminder_ticked"):
+        return "not asked yet"
+    return "on" if booking.get("whatsapp_ok") is not False else "off"
+
+
+async def set_reminder(ctx: Context, booking_id: str, wanted: bool) -> dict:
+    booking = await _booking(ctx, booking_id)
+    if booking is None:
+        return _NOT_THEIRS
+    if wanted and not settings.mira_reminders_enabled:
+        return {"error": "Reminders are not available yet. Don't promise one."}
+    await run_in_threadpool(ctx.mira.set_reminder, booking["id"], bool(wanted))
+    return {"whatsapp_reminder": "on, one hour before" if wanted else "off"}
+
+
+async def confirm_coming(ctx: Context, booking_id: str) -> dict:
+    booking = await _booking(ctx, booking_id)
+    if booking is None:
+        return _NOT_THEIRS
+    await run_in_threadpool(ctx.mira.set_coming, booking)
+    return {"noted": True, "when": _when(booking)}
 
 
 async def move_booking(ctx: Context, booking_id: str, date: str, time: str, timezone: str = "") -> dict:  # noqa: A002
     booking = await _booking(ctx, booking_id)
     if booking is None:
-        return {"error": "No coming booking with that id under this WhatsApp number. Use my_booking."}
+        return _NOT_THEIRS
     if _started(booking):
         return {"error": "That session has already started, so it can't be moved here. Offer to pass them to SharanJi's team."}
     try:
@@ -254,7 +286,7 @@ async def save_reading_details(ctx: Context, booking_id: str, name: str = "", bi
                                birth_place: str = "") -> dict:
     booking = await _booking(ctx, booking_id)
     if booking is None:
-        return {"error": "No coming booking with that id under this WhatsApp number. Use my_booking."}
+        return _NOT_THEIRS
     if birth_date:
         try:
             born = date.fromisoformat(birth_date.strip())
@@ -294,7 +326,8 @@ async def pass_to_sharan(ctx: Context, reason: str) -> dict:
 
 RUN = {"list_sessions": list_sessions, "open_times": open_times, "create_payment": create_payment,
        "my_booking": my_booking, "move_booking": move_booking,
-       "save_reading_details": save_reading_details, "pass_to_sharan": pass_to_sharan}
+       "save_reading_details": save_reading_details, "set_reminder": set_reminder, "confirm_coming": confirm_coming,
+       "pass_to_sharan": pass_to_sharan}
 
 
 async def run_tool(ctx: Context, name: str, args: dict) -> dict:

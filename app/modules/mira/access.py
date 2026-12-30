@@ -25,6 +25,18 @@ def _digits(v) -> str:
     return "".join(c for c in str(v or "") if c.isdigit())
 
 
+def e164(saved: str) -> str:
+    """A saved phone number as +<country code><number>, or "" if the country can't be known. 8 digits alone are Singapore."""
+    own, typed = _digits(saved), str(saved or "").strip()
+    if len(own) == 8 and not typed.startswith("+"):
+        return "+65" + own
+    if own.startswith("00"):
+        own = own[2:]
+    elif not typed.startswith("+"):
+        return ""
+    return "+" + own if 8 <= len(own) <= 15 else ""
+
+
 def same_person(whatsapp: str, saved: str) -> bool:
     """Is the number typed at checkout this WhatsApp number? Booking details depend on it, so the country code must
     agree. A number typed without one counts only as a Singapore number (8 digits)."""

@@ -28,6 +28,7 @@ from app.modules.cart.rules import check_line
 from app.modules.catalog.repo import CatalogRepo
 from app.modules.catalog.types import is_deliverable
 from app.modules.downloads.links import PAGE_LINK_SECONDS, download_link
+from app.modules.mira.access import e164
 from app.modules.orders import razorpay as rzp
 from app.modules.orders.razorpay import RazorpayClient, RazorpayError, get_razorpay
 from app.modules.orders.repo import OrdersRepo, get_orders_repo
@@ -42,6 +43,13 @@ _WEBHOOK_EVENTS = {"payment.captured", "order.paid"}
 class CheckoutMeta(BaseModel):
     attribution: Optional[Attribution] = None  # where the buyer first came from (no personal details)
     timezone: str = ""  # the buyer's own time zone, so messages can show a session in both times
+
+    reminder_phone: str = ""  # WhatsApp number, sent only when the buyer ticked "remind me one hour before"
+
+    @field_validator("reminder_phone", mode="before")
+    @classmethod
+    def _real_phone(cls, v):
+        return e164(str(v or "")[:40])  # an odd value must never stop a payment
 
     @field_validator("timezone", mode="before")
     @classmethod
@@ -73,7 +81,7 @@ def _order_item(line: dict, item: dict) -> dict:
 async def _start_checkout(
     user: CurrentUser, lines: list[dict], source: str, catalog: CatalogRepo,
     repo: OrdersRepo, backend: AuthBackend, razorpay: RazorpayClient, attribution: Optional[Attribution] = None,
-    timezone: str = "",
+    timezone: str = "", reminder_phone: str = "",
 ) -> dict:
     if not lines:
         raise HTTPException(status.HTTP_400_BAD_REQUEST, detail="Your cart is empty")
@@ -105,10 +113,15 @@ async def _start_checkout(
     if timezone and any(i["preferred_date"] for i in items):
         origin["attribution"] = {**origin.get("attribution", {}), "timezone": timezone}  # kept in this JSON column: no migration
 
+    if reminder_phone and any(i["preferred_date"] for i in items):
+        origin["attribution"] = {**origin.get("attribution", {}), "whatsapp_reminder": "yes"}
+    else:
+        reminder_phone = ""
+
     order = await run_in_threadpool(
         repo.create,
         {
-            "user_id": user.id, "email": email, "customer_name": profile.get("full_name", ""), "phone": profile.get("phone", ""),
+            "user_id": user.id, "email": email, "customer_name": profile.get("full_name", ""), "phone": reminder_phone or profile.get("phone", ""),
             "source": source, "total_minor": total, "currency": currency, **origin,
         },
         items,
@@ -138,7 +151,7 @@ async def checkout(
     """Pay for everything currently in the server-side cart."""
     lines = await run_in_threadpool(cart.lines, user.id)
     return await _start_checkout(user, lines, "cart", catalog, repo, backend, razorpay, body.attribution if body else None,
-                                 body.timezone if body else "")
+                                 body.timezone if body else "", body.reminder_phone if body else "")
 
 
 @router.post("/checkout/session", dependencies=[Depends(rate_limit("checkout", 20, 600))])
@@ -152,7 +165,7 @@ async def checkout_session(
     if item is None or not item["requires_schedule"]:
         raise HTTPException(status.HTTP_400_BAD_REQUEST, detail="Please choose a session to book")
     line = {"item_id": body.item_id, "preferred_date": body.preferred_date, "preferred_time": body.preferred_time}
-    return await _start_checkout(user, [line], "direct", catalog, repo, backend, razorpay, body.attribution, body.timezone)
+    return await _start_checkout(user, [line], "direct", catalog, repo, backend, razorpay, body.attribution, body.timezone, body.reminder_phone)
 
 
 def _order_view(order: dict, items: list[dict], catalog: CatalogRepo | None = None) -> dict:

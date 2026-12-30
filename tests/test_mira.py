@@ -4,18 +4,19 @@ import asyncio
 import hashlib
 import hmac
 import json
-from datetime import timedelta
+from datetime import date, timedelta
 
 import pytest
 from fastapi.testclient import TestClient
 
 from app.core.config import settings
-from app.core.scheduling import SLOTS, is_open_day, today_sgt
+from app.core.rate_limit import reset_all
+from app.core.scheduling import SLOTS, is_open_day, slot_start, today_sgt
 from app.main import app
 from app.modules.catalog.repo import get_catalog_repo
-from app.modules.mira import access, brain, service, tools
+from app.modules.mira import access, brain, reminders, service, telnyx, tools
 from app.modules.mira.prompt import system_prompt
-from app.modules.mira.repo import MiraRepo
+from app.modules.mira.repo import MiraRepo, get_mira_repo, slot_key
 from app.modules.mira.tools import Context
 from app.modules.orders import service as orders_service
 from app.modules.whatsapp.service import customer_text
@@ -59,6 +60,25 @@ class FakeMiraRepo:
 
     def save_details(self, booking_id, details):
         self._row(booking_id)["reading_details"] = details
+
+    def bookings_on(self, days):
+        return [dict(b) for b in self.bookings if b["booking_date"] in days and b["status"] != "cancelled"]
+
+    def claim_reminder(self, booking):
+        row = self._row(booking["id"])
+        if row.get("reminded_for") == slot_key(booking):
+            return False
+        row["reminded_for"] = slot_key(booking)
+        return True
+
+    def release_reminder(self, booking):
+        self._row(booking["id"])["reminded_for"] = ""
+
+    def set_reminder(self, booking_id, wanted):
+        self._row(booking_id)["whatsapp_ok"] = wanted
+
+    def set_coming(self, booking):
+        self._row(booking["id"])["coming_for"] = slot_key(booking)
 
     def birth_date_on_file(self, user_id):
         return "1980-02-03" if user_id == "u1" else ""
@@ -187,7 +207,7 @@ def test_answers_a_person_with_a_coming_session(on, monkeypatch, orders_repo):
     asyncio.run(service.handle_message(PHONE, "when is my session?", repo, context(orders_repo, repo)))
     told = json.loads(seen[1][-1]["content"][0]["content"])["coming_sessions"]
     assert told == [{"booking_id": "b1", "session": "Numerology Session", "booked_by": "Asha", "status": "confirmed", "reading_is_for": "Asha",
-                     "still_needed_for_the_reading": ["birth_date", "birth_time", "birth_place"],
+                     "still_needed_for_the_reading": ["birth_date", "birth_time", "birth_place"], "whatsapp_reminder": "not available",
                      "when": "Tue 05 Jan 2027, 1:00 AM Singapore time (Mon 04 Jan 2027, 5:00 PM in London)"}]
     assert sent == [(PHONE, "See you then.")]
 
@@ -206,7 +226,7 @@ def test_eight_digits_without_a_country_code_are_not_a_foreign_number():
 
 def test_ask_mira_link_only_while_she_is_on(monkeypatch):
     client = TestClient(app)
-    assert client.get("/mira/whatsapp").json() == {"url": ""}
+    assert client.get("/mira/whatsapp").json() == {"url": "", "reminders": False}
     for k in ("telnyx_api_key", "anthropic_api_key"):
         monkeypatch.setattr(settings, k, "x")
     monkeypatch.setattr(settings, "mira_whatsapp", "on")
@@ -218,7 +238,8 @@ def test_ask_mira_link_only_while_she_is_on(monkeypatch):
 # ---- tools ----------------------------------------------------------------------------------
 def test_only_session_tools_and_only_sessions(orders_repo):
     assert {t["name"] for t in tools.TOOLS} == set(tools.RUN) == {
-        "list_sessions", "open_times", "create_payment", "my_booking", "move_booking", "save_reading_details", "pass_to_sharan"}
+        "list_sessions", "open_times", "create_payment", "my_booking", "move_booking", "save_reading_details",
+        "set_reminder", "confirm_coming", "pass_to_sharan"}
     assert [i["item_id"] for i in asyncio.run(tools.list_sessions(context(orders_repo)))["sessions"]] == ["svc-n"]
     assert "Tuesdays and Thursdays" in system_prompt() and "EUR" not in system_prompt()
 
@@ -383,6 +404,130 @@ def test_two_people_never_share_a_time():
     assert (mine["booking_date"], mine["slot"], mine["status"]) == (day(2), SLOTS[4], "confirmed")
     assert db["order_items"][0]["preferred_time"] == SLOTS[4]
     assert repo.move({**before}, day(3), SLOTS[4]) is False  # stale copy of the booking
+
+
+# ---- the reminder an hour before -------------------------------------------------------------
+@pytest.fixture
+def reminding(on, monkeypatch):
+    monkeypatch.setattr(settings, "mira_reminder_template", "session_reminder")
+    out = []
+
+    async def fake_template(to, name, values, key, language="en"):
+        out.append((to, name, values, key))
+
+    monkeypatch.setattr(reminders, "send_template", fake_template)
+    return out
+
+
+def before(slot, minutes, n=1):
+    return slot_start(date.fromisoformat(day(n)), slot) - timedelta(minutes=minutes)
+
+
+def remind(repo, now):
+    return asyncio.run(reminders.send_due(repo, now))["sent"]
+
+
+def test_reminds_once_an_hour_before_on_both_clocks(reminding):
+    repo = FakeMiraRepo(bookings=[booked(reminder_ticked=True)])  # 1:00 AM: the reminder goes out just after midnight
+    assert remind(repo, before("1:00 AM", 65)) == 0
+    assert [remind(repo, before("1:00 AM", m)) for m in (58, 53, 48)] == [1, 0, 0]
+    to, name, values, _ = reminding[0]
+    assert (to, name, values[:2]) == (PHONE, "session_reminder", ["Asha", "Numerology Session"])
+    assert "1:00 AM Singapore time (" in values[2] and "in London" in values[2]
+    assert "reply YES" in repo.rows[-1]["content"]["text"] and "{{" not in repo.rows[-1]["content"]["text"]
+
+
+def test_reminder_follows_a_moved_session(reminding):
+    repo = FakeMiraRepo(bookings=[booked(reminder_ticked=True)])
+    assert remind(repo, before("1:00 AM", 55)) == 1
+    repo.move(repo.bookings[0], day(), "3:00 PM")
+    assert remind(repo, before("1:00 AM", 50)) == 0 and remind(repo, before("3:00 PM", 60)) == 1
+    assert "3:00 PM" in reminding[-1][2][2]
+
+
+@pytest.mark.parametrize("row", [
+    {}, {"reminder_ticked": True, "whatsapp_ok": False}, {"reminder_ticked": True, "status": "cancelled"},
+    {"reminder_ticked": True, "phone": ""}, {"reminder_ticked": True, "phone": "07700 900123"}, {"reminder_ticked": True, "slot": "noon"}])
+def test_no_reminder_without_agreement_or_for_a_cancelled_session(reminding, row):
+    assert remind(FakeMiraRepo(bookings=[booked(**row)]), before("1:00 AM", 55)) == 0 and reminding == []
+
+
+def test_no_reminder_too_late_or_while_off_or_for_the_second_payer(reminding, monkeypatch):
+    repo = FakeMiraRepo(bookings=[booked(reminder_ticked=True)])
+    assert remind(repo, before("1:00 AM", 5)) == 0
+    repo.clash = True
+    assert remind(repo, before("1:00 AM", 55)) == 0
+    repo.clash = False
+    monkeypatch.setattr(settings, "mira_reminder_template", "")
+    assert remind(repo, before("1:00 AM", 55)) == 0 and reminding == []
+
+
+def test_failed_reminder_is_tried_again(reminding, monkeypatch):
+    repo = FakeMiraRepo(bookings=[booked(whatsapp_ok=True)])
+    works = reminders.send_template
+
+    async def broken(*a, **kw):
+        raise telnyx.SendError("Telnyx returned 500")
+
+    monkeypatch.setattr(reminders, "send_template", broken)
+    assert remind(repo, before("1:00 AM", 58)) == 0
+    monkeypatch.setattr(reminders, "send_template", works)
+    assert remind(repo, before("1:00 AM", 53)) == 1
+
+
+def test_reminder_choice_and_yes_are_saved_for_own_booking_only(reminding, orders_repo):
+    repo = FakeMiraRepo(bookings=[booked(), booked(id="b2", phone="+6590000000")])
+    ctx = context(orders_repo, repo)
+    assert asyncio.run(tools.my_booking(ctx))["coming_sessions"][0]["whatsapp_reminder"] == "not asked yet"
+    asyncio.run(tools.set_reminder(ctx, "b1", True))
+    assert asyncio.run(tools.my_booking(ctx))["coming_sessions"][0]["whatsapp_reminder"] == "on"
+    asyncio.run(tools.confirm_coming(ctx, "b1"))
+    assert repo.bookings[0]["coming_for"] == f"{day()} 1:00 AM"
+    assert "error" in asyncio.run(tools.set_reminder(ctx, "b2", True)) and "error" in asyncio.run(tools.confirm_coming(ctx, "b2"))
+    assert "whatsapp_ok" not in repo.bookings[1] and "coming_for" not in repo.bookings[1]
+
+
+def test_real_claim_is_won_once_and_only_for_an_unchanged_booking():
+    row = booked(reminded_for="")
+    repo, _ = real_repo(row)
+    seen = dict(row)
+    assert [repo.claim_reminder(seen), repo.claim_reminder(seen)] == [True, False]
+    row.update(slot="3:00 PM")
+    assert repo.claim_reminder(seen) is False
+    row.update(status="cancelled")
+    assert repo.claim_reminder(dict(row)) is False
+
+
+def test_reminder_job_needs_the_secret(monkeypatch):
+    reset_all()
+    monkeypatch.setattr(settings, "jobs_secret", "s3")
+    app.dependency_overrides[get_mira_repo] = lambda: FakeMiraRepo()
+    try:
+        client = TestClient(app)
+        assert client.post("/jobs/reminders").status_code == 403
+        assert client.post("/jobs/reminders", headers={"X-Jobs-Secret": "s3"}).json() == {"sent": 0, "failed": 0}
+    finally:
+        app.dependency_overrides.pop(get_mira_repo, None)
+
+
+def test_template_message_names_the_messaging_profile(monkeypatch):
+    seen = {}
+
+    class Client:
+        def __init__(self, **kw): ...
+        async def __aenter__(self): return self
+        async def __aexit__(self, *a): ...
+
+        async def post(self, url, json, headers):
+            seen.update(json=json, headers=headers)
+            return type("R", (), {"status_code": 200})
+
+    monkeypatch.setattr(telnyx.httpx, "AsyncClient", Client)
+    monkeypatch.setattr(settings, "telnyx_messaging_profile_id", "prof-1")
+    asyncio.run(telnyx.send_template(PHONE, "session_reminder", ["Asha", "Session", "Tue"], key="b1-x"))
+    sent = seen["json"]
+    assert sent["messaging_profile_id"] == "prof-1" and seen["headers"]["Idempotency-Key"] == "b1-x"
+    assert [p["text"] for p in sent["whatsapp_message"]["template"]["components"][0]["parameters"]] == ["Asha", "Session", "Tue"]
 
 
 def test_unknown_tool_and_bad_arguments_do_not_crash(orders_repo):

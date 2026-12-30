@@ -51,6 +51,11 @@ moves it to another open time herself (the team gets an email), and collects nam
 `bookings.reading_details`. No refunds (Sharan, 2026-12-30); disputes, cancellations and "I want SharanJi" are passed to the team.
 She stays quiet for `MIRA_QUIET_HOURS` (12) after Sharan writes to that person from the phone app or after she passes a chat
 on. Chat memory (`mira_messages`) is keyed by the hashed contact and deleted after 30 days; chat text is never logged.
+`TELNYX_MESSAGING_PROFILE_ID` is needed too: Telnyx does not look the profile up for a number that is not its own.
+Reminder an hour before a session (`mira/reminders.py`): on once `MIRA_REMINDER_TEMPLATE` names a template Meta has approved
+(category UTILITY, language `en`, text = `TEMPLATE_BODY`) and cron-job.org calls `POST /jobs/reminders` every 5 minutes with
+`X-Jobs-Secret`. Only people who agreed get it (tick box at checkout, or their yes to Mira). It follows a moved session,
+skips a cancelled one, and "yes" is noted in `bookings.coming_for`. Every template is charged, also inside the 24-hour window.
 An unpaid link does not hold its time: if two people pay for the same one, the first is confirmed and Mira moves the second.
 
 ## API overview

@@ -21,3 +21,8 @@ alter table public.mira_messages enable row level security;  -- service role onl
 -- Who a session is for and their birth details, collected by Mira for the reading:
 -- {"name", "birth_date" (YYYY-MM-DD), "birth_time", "birth_place"}. Shown on the admin Bookings card.
 alter table public.bookings add column if not exists reading_details jsonb not null default '{}'::jsonb;
+
+-- The WhatsApp reminder an hour before a session.
+alter table public.bookings add column if not exists whatsapp_ok boolean;                      -- their answer to Mira; null = see the order
+alter table public.bookings add column if not exists reminded_for text not null default '';    -- "<date> <slot>" already reminded, so a moved session is reminded again
+alter table public.bookings add column if not exists coming_for text not null default '';      -- "<date> <slot>" they said yes to

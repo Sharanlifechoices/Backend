@@ -85,11 +85,12 @@ def _paid_text(order: dict, confirmed: bool = True) -> str:
         lines.append(f"• {i['title']}{when}")
     return ("Thank you, your payment is received 🙏\n" + "\n".join(lines) +
             f"\nTotal {money(order['total_minor'], order['currency'])} · order {receipt_number(order['id'])}\n"
-            + (_CONFIRMED if confirmed else _CLASH) + f"\nYour receipt is on its way to {order.get('email')}. With warmth, Mira for SharanJi Baba")
+            + (_CONFIRMED + (_REMIND if settings.mira_reminders_enabled else "") if confirmed else _CLASH) + f"\nYour receipt is on its way to {order.get('email')}. With warmth, Mira for SharanJi Baba")
 
 
 _CONFIRMED = ("Your time is confirmed. So SharanJi can prepare your reading, please tell me the full name of the person it is for, "
               "and their date, time and place of birth.")
+_REMIND = " Shall I also send you a WhatsApp reminder one hour before?"
 _CLASH = "I'm sorry, someone else paid for this same time just before you. Please tell me what suits you and I will move you to another open time."
 
 

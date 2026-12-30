@@ -99,6 +99,9 @@ class Settings(BaseSettings):
     # writes to that person from the WhatsApp Business app, or after she passes the chat on.
     mira_whatsapp: str = Field(default="off", validation_alias="MIRA_WHATSAPP")  # on / off
     telnyx_api_key: str = Field(default="", validation_alias="TELNYX_API_KEY")
+    # Telnyx needs the messaging profile named for a number that is not its own (Sharan's is a coexistence number)
+    telnyx_messaging_profile_id: str = Field(default="", validation_alias="TELNYX_MESSAGING_PROFILE_ID")
+    mira_reminder_template: str = Field(default="", validation_alias="MIRA_REMINDER_TEMPLATE")  # approved template name; empty = no reminders
     whatsapp_business_number: str = Field(default="+6589220656", validation_alias="WHATSAPP_BUSINESS_NUMBER")
     anthropic_api_key: str = Field(default="", validation_alias="ANTHROPIC_API_KEY")
     mira_model: str = Field(default="claude-haiku-5-5", validation_alias="MIRA_MODEL")
@@ -152,6 +155,10 @@ class Settings(BaseSettings):
     def mira_enabled(self) -> bool:
         return self.mira_whatsapp.strip().lower() in ("on", "true", "1", "yes") and bool(
             self.telnyx_api_key and self.anthropic_api_key and self.whatsapp_business_number)
+
+    @property
+    def mira_reminders_enabled(self) -> bool:
+        return self.mira_enabled and bool(self.mira_reminder_template.strip())
 
 
 @lru_cache
