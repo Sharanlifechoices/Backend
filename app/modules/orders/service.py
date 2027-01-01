@@ -15,6 +15,7 @@ from fastapi.concurrency import run_in_threadpool
 
 from app.core.email import send_email
 from app.core.email_templates import purchase_email
+from app.core.languages import nice_date, stored_lang, tr
 from app.core.logging_setup import log_event
 from app.core.scheduling import customer_time
 from app.modules.catalog.repo import CatalogRepo
@@ -34,39 +35,39 @@ def receipt_number(order_id: str) -> str:
     return "ML-" + str(order_id).replace("-", "")[:8].upper()
 
 
-def _paid_date(order: dict) -> str:
+def _paid_date(order: dict, lang: str) -> str:
     raw = order.get("paid_at")
     try:
         when = datetime.fromisoformat(str(raw).replace("Z", "+00:00")) if raw else datetime.now(ZoneInfo("Asia/Singapore"))
-        return when.astimezone(ZoneInfo("Asia/Singapore")).strftime("%d %b %Y")
+        return nice_date(when.astimezone(ZoneInfo("Asia/Singapore")).date(), lang, weekday=False)
     except ValueError:
         return ""
 
 
-def build_receipt(order: dict, items: list[dict]) -> dict:
+def build_receipt(order: dict, items: list[dict], lang: str = "en") -> dict:
     return {
         "number": receipt_number(order["id"]),
-        "date": _paid_date(order),
+        "date": _paid_date(order, lang),
         "payment_ref": order.get("razorpay_payment_id") or "",
         "lines": [(i["title"], money(i.get("price_minor", 0), i.get("currency") or order["currency"])) for i in items],
         "total": money(order["total_minor"], order["currency"]),
     }
 
 
-def _detail(item: dict, timezone: str = "") -> str:
+def _detail(item: dict, timezone: str = "", lang: str = "en") -> str:
     if not item.get("preferred_date"):
         return ""
     day = date.fromisoformat(str(item["preferred_date"]))
-    theirs = customer_time(day, item["preferred_time"], timezone)
-    return (f"{day.strftime('%a %d %b %Y')}, {item['preferred_time']} Singapore time"
-            + (f" - your time: {theirs}" if theirs else "") + " (to be confirmed)")
+    theirs = customer_time(day, item["preferred_time"], timezone, lang)
+    own = tr(lang, " - your time: {when}", when=theirs) if theirs else ""
+    return tr(lang, "{day}, {time} Singapore time{own} (to be confirmed)", day=nice_date(day, lang), time=item["preferred_time"], own=own)
 
 
-def _emailed_link(line: dict, current: dict) -> str:
+def _emailed_link(line: dict, current: dict, lang: str) -> str:
     """A private, expiring link for this purchased line (never the file's own address); empty if there is no file."""
     if not is_deliverable(line["type"]) or not current.get("pdf_url") or not line.get("id"):
         return ""
-    return download_link(line["id"], EMAIL_LINK_DAYS * 86400)
+    return download_link(line["id"], EMAIL_LINK_DAYS * 86400, ui=lang)
 
 
 async def send_purchase_confirmation(repo: OrdersRepo, catalog: CatalogRepo, order: dict, items: list[dict]) -> bool:
@@ -77,13 +78,14 @@ async def send_purchase_confirmation(repo: OrdersRepo, catalog: CatalogRepo, ord
         if not claimed:
             return False
         await run_in_threadpool(catalog.all_active)
+        lang = stored_lang(order)
         lines, timezone = [], (order.get("attribution") or {}).get("timezone", "")
         for i in items:
             current = catalog.get(i["item_id"]) or {}
             lines.append({"item_id": i["item_id"], "type": i["type"], "title": i["title"], "subtitle": i.get("subtitle") or "",
-                          "pdf_url": _emailed_link(i, current), "detail": _detail(i, timezone)})
+                          "pdf_url": _emailed_link(i, current, lang), "detail": _detail(i, timezone, lang)})
         subject, html = purchase_email(order.get("customer_name") or "there", lines, money(order["total_minor"], order["currency"]),
-                                       build_receipt(order, items))
+                                       build_receipt(order, items, lang), lang)
         await send_email(to=order["email"], subject=subject, html=html, kind="purchase")
         return True
     except Exception as exc:  # EmailError, catalog/db hiccups: never fail a paid order over an email

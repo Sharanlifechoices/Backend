@@ -7,6 +7,7 @@ from typing import Optional
 from pydantic import BaseModel, EmailStr, Field, field_validator
 
 from app.core.attribution import Attribution
+from app.core.languages import WithLang
 from app.core.passwords import validate_password
 
 _PHONE_RE = re.compile(r"^\+?[0-9][0-9 ()\-]{6,19}$")
@@ -29,7 +30,7 @@ def _check_dob(value: date) -> date:
     return value
 
 
-class _EmailModel(BaseModel):
+class _EmailModel(WithLang):
     email: EmailStr
 
     @field_validator("email")

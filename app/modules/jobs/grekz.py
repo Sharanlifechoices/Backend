@@ -18,6 +18,7 @@ from typing import Awaitable, Callable
 
 from app.core.config import settings
 from app.core.email_templates import reading_book_email, trend, weekly_report_email
+from app.core.languages import stored_lang
 from app.core.unsubscribe import unsubscribe_headers, unsubscribe_url
 from app.modules.insights.service import karmic
 
@@ -47,7 +48,7 @@ async def run_book_emails(repo, log, suppressions, now: datetime, deadline: floa
             stats["skipped"] += 1
             continue
         await send_once(log, f"grekz-book:{email}:{number}", "grekz-book", email,
-                        lambda n=lead.get("name") or "friend", k=number, e=email: reading_book_email(n, k, unsubscribe_url(e)), stats,
+                        lambda n=lead.get("name") or "friend", k=number, e=email, l=stored_lang(lead): reading_book_email(n, k, unsubscribe_url(e, l), l), stats,
                         headers=unsubscribe_headers(email))
     return stats
 
