@@ -5,6 +5,8 @@ from __future__ import annotations
 from datetime import date, datetime, timedelta
 from zoneinfo import ZoneInfo
 
+from app.core.languages import nice_date, tr
+
 TIMEZONE = ZoneInfo("Asia/Singapore")
 # Sharan's reading hours (2026-12-30): Tuesdays and Thursdays only, every other day closed.
 SLOTS = ["1:00 AM", "3:00 AM", "11:00 AM", "1:00 PM", "3:00 PM", "5:00 PM", "7:00 PM", "10:00 PM"]
@@ -61,7 +63,7 @@ def slot_start(day: date, slot: str) -> datetime:
     return datetime.combine(day, datetime.strptime(slot, "%I:%M %p").time(), TIMEZONE)
 
 
-def customer_time(day: date, slot: str, timezone: str) -> str:
+def customer_time(day: date, slot: str, timezone: str, lang: str = "en") -> str:
     """The same moment on the customer's own clock ("Mon 04 Jan 2027, 5:00 PM in London"); "" if unknown or the same as Singapore's."""
     if not known_timezone(timezone):
         return ""
@@ -70,7 +72,7 @@ def customer_time(day: date, slot: str, timezone: str) -> str:
     if local.utcoffset() == start.utcoffset():
         return ""
     clock = local.strftime("%I:%M %p").lstrip("0")
-    return f"{local.strftime('%a %d %b %Y')}, {clock} in {timezone.split('/')[-1].replace('_', ' ')}"
+    return tr(lang, "{day}, {time} in {city}", day=nice_date(local.date(), lang), time=clock, city=timezone.split("/")[-1].replace("_", " "))
 
 
 def both_times(day: date, slot: str, timezone: str) -> str:

@@ -69,7 +69,7 @@ An unpaid link does not hold its time: if two people pay for the same one, the f
 | Retreat enquiries | `POST /retreat-enquiries` (website form: saves, thanks the guest, emails `RETREAT_NOTIFY_EMAILS`); admin `GET/POST /admin/retreat-enquiries`, `GET/PATCH /admin/retreat-enquiries/{id}` (status new/replied/booked/closed, notes; POST logs WhatsApp/email/phone enquiries, later Mira/Make) |
 | Contact Us leads | `POST /contact-leads` (floating Contact Us form, the free reading app `numbersayso_app` and the WizTec page `wiztec`: saves the person with consent, then the site opens WhatsApp); admin `GET /admin/contact-leads`, `PATCH /admin/contact-leads/{id}` |
 | People | admin `GET /admin/people?status=&number=&q=` (one card per person: accounts, leads, enquiries and orders joined by email, with their number 1-9, status and a flag when they have waited more than 24 hours) and `GET /admin/people/card?key=` (that person's timeline). Read-only, nothing is copied: status and notes are changed on the lead or enquiry itself. The four steps are the same everywhere (new, replied, customer, closed; retreat enquiries store customer as `booked`) |
-| Insights | admin `GET /admin/insights?days=7\|30\|90\|365`: totals only (contacts, sources, funnel, completeness, sales, birthdays, karmic numbers, leads and buyers by number 1-9, emails, follow-ups (with who has waited over 24 hours), WizTec, campaigns by utm_campaign, a health line per data feed, plus GA4, Mira and WhatsApp when connected). Each `/jobs/daily` run leaves one `email_log` row of kind `job-daily` (not an email) for the health line |
+| Insights | admin `GET /admin/insights?days=7\|30\|90\|365`: totals only (contacts, sources, funnel, completeness, sales, birthdays, karmic numbers, leads and buyers by number 1-9, emails, follow-ups (with who has waited over 24 hours), WizTec, campaigns by utm_campaign, website languages (visitors and readings by page address, contacts and orders by first page), a health line per data feed, plus GA4, Mira and WhatsApp when connected). Each `/jobs/daily` run leaves one `email_log` row of kind `job-daily` (not an email) for the health line |
 | Grekz Bots | Inside the daily job: **Grekz Book** emails a free-reading-app lead (consent ticked, has a date of birth) about the book for their own karmic number 3 days after the reading, once per person and number, skipping owners of that book and unsubscribed people (`GREKZ_BOOK_EMAILS=true` to switch on). **Grekz Report** emails `GREKZ_REPORT_EMAILS` on Mondays (Singapore): five headline numbers with week-on-week arrows and up to three yes/no decisions, totals only |
 | Public | `GET /gallery`, `GET/POST /unsubscribe?token=`, `PUT /me/subscription` |
 | Admin sign-in | `GET /admin-login/status`, `POST /admin-login/start` (email + password, emails a code), `POST /admin-login/verify` (code -> admin token) |
@@ -105,6 +105,13 @@ table and no migration. The newest file per item and language is the one deliver
 through the admin tab "Book languages", which refuses to work while the bucket is public; "Stop offering" moves them to
 `translations-withdrawn/`. One purchase covers every language. The list is cached for 5 minutes; if storage does not
 answer, the shop carries on in English (`app/modules/downloads/translations.py`).
+
+### Email languages
+Customer emails (codes, receipts, book mails, reminders, birthday, follow-ups, enquiry thank-you) go out in the language
+of the page the person was on: the website sends `lang` (`zh`, `ja`, `es`; nothing stored means English), kept as
+`attribution.lang` on the profile, order, enquiry or lead (`app/core/languages.py`). Wording is in
+`app/core/translations.py`, keyed by the English sentence; anything missing goes out in English. Team emails, admin codes
+and the newsletter stay as written. Error messages stay English in the API; the website translates them.
 
 ## Admin access
 Admins are ordinary website accounts with a role (`owner` or `admin`) kept in the account's Supabase `app_metadata`

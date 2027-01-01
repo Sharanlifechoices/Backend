@@ -67,7 +67,7 @@ class JobsRepo:
 
     def paid_orders_between(self, since: datetime, until: datetime) -> list[dict]:
         return (
-            self._db.table("orders").select("id, user_id, email, customer_name, paid_at, order_items(title)")
+            self._db.table("orders").select("id, user_id, email, customer_name, paid_at, attribution, order_items(title)")
             .eq("status", "paid").gte("paid_at", _iso(since)).lte("paid_at", _iso(until)).execute().data
         )
 
@@ -87,7 +87,7 @@ class JobsRepo:
     def reading_leads_between(self, since: datetime, until: datetime) -> list[dict]:
         """Free-reading-app leads (contact consent ticked) with a date of birth, for the Grekz Book email."""
         return (
-            self._db.table("contact_leads").select("id, name, email, dob, created_at")
+            self._db.table("contact_leads").select("id, name, email, dob, created_at, attribution")
             .eq("form", "numbersayso_app").eq("contact_consent", True).not_.is_("dob", "null")
             .gte("created_at", _iso(since)).lte("created_at", _iso(until)).execute().data
         )

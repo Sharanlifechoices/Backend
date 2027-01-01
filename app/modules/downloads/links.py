@@ -33,9 +33,10 @@ def _sign(order_item_id: str, exp: int) -> str:
     return hmac.new(_key(), f"{order_item_id}.{exp}".encode(), hashlib.sha256).hexdigest()
 
 
-def download_link(order_item_id: str, ttl_seconds: int, now: float | None = None) -> str:
+def download_link(order_item_id: str, ttl_seconds: int, now: float | None = None, ui: str = "en") -> str:
+    """`ui` is the buyer's language for the small pages shown on the way (not the language of the file)."""
     exp = int((now if now is not None else time.time()) + ttl_seconds)
-    query = urlencode({"exp": exp, "sig": _sign(order_item_id, exp)})
+    query = urlencode({"exp": exp, "sig": _sign(order_item_id, exp), **({} if ui == "en" else {"ui": ui})})
     return f"{settings.public_api_url}/downloads/{order_item_id}?{query}"
 
 

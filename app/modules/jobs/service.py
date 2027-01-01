@@ -18,6 +18,7 @@ from typing import Awaitable, Callable
 from app.core.config import settings
 from app.core.email import send_email
 from app.core.email_templates import birthday_email, followup_email
+from app.core.languages import stored_lang
 from app.core.logging_setup import log_event
 from app.core.scheduling import today_sgt
 from app.core.unsubscribe import unsubscribe_headers, unsubscribe_url
@@ -81,7 +82,7 @@ async def run_birthdays(repo: JobsRepo, log: EmailLogRepo, suppressions: Suppres
                 return stats
             name = profile.get("full_name") or "friend"
             await send_once(log, f"birthday:{profile['user_id']}:{today.year}", "birthday", profile["email"],
-                            lambda n=name, e=profile["email"]: birthday_email(n, unsubscribe_url(e)), stats,
+                            lambda n=name, e=profile["email"], l=stored_lang(profile): birthday_email(n, unsubscribe_url(e, l), l), stats,
                             headers=unsubscribe_headers(profile["email"]))
     for month, day in birthday_dates(today):
         guests = await asyncio.to_thread(repo.birthday_guest_buyers, month, day)
@@ -113,7 +114,8 @@ async def run_followups(repo: JobsRepo, log: EmailLogRepo, suppressions: Suppres
             continue
         titles = [i["title"] for i in order.get("order_items", [])]
         await send_once(log, f"followup:{order['id']}", "followup", order["email"],
-                        lambda o=order, t=titles: followup_email(o.get("customer_name") or "there", t, unsubscribe_url(o["email"])), stats,
+                        lambda o=order, t=titles, l=stored_lang(order): followup_email(
+                            o.get("customer_name") or "there", t, unsubscribe_url(o["email"], l), l), stats,
                         headers=unsubscribe_headers(order["email"]))
     return stats
 
