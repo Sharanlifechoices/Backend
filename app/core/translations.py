@@ -413,10 +413,25 @@ TEXTS: dict[str, dict[str, str]] = {
         "ja": "{day} {time}（{city}）",
         "es": "{day}, {time} en {city}",
     },
-    "Choose your language (选择语言 · 言語を選ぶ · Elige tu idioma). Your purchase includes all of them, so you can come back for another.": {
-        "zh": "请选择语言。您的购买包含所有语言版本，您可以随时回来下载其他语言。",
-        "ja": "言語をお選びください。ご購入にはすべての言語版が含まれていますので、あとで別の言語もダウンロードできます。",
-        "es": "Elige tu idioma. Tu compra los incluye todos, así que puedes volver por otro cuando quieras.",
+    "Your copy is ready.": {
+        "zh": "您的电子书已准备好。",
+        "ja": "ダウンロードの準備ができました。",
+        "es": "Tu ejemplar está listo.",
+    },
+    "Your copy is ready in English. It is not available in your language yet.": {
+        "zh": "英文版已准备好。目前还没有中文版。",
+        "ja": "英語版のご用意ができました。日本語版はまだございません。",
+        "es": "Tu ejemplar está listo en inglés. Todavía no está disponible en español.",
+    },
+    "Download in {language}": {
+        "zh": "下载{language}版",
+        "ja": "{language}版をダウンロード",
+        "es": "Descargar en {language}",
+    },
+    "Prefer another language? They are all included:": {
+        "zh": "想要其他语言？您的购买已包含所有语言版本：",
+        "ja": "ほかの言語をご希望ですか。ご購入にすべて含まれています：",
+        "es": "¿Prefieres otro idioma? Están todos incluidos:",
     },
     "Go to My purchases": {
         "zh": "前往“我的购买”",
