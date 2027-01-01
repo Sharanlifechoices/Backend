@@ -63,8 +63,8 @@ An unpaid link does not hold its time: if two people pay for the same one, the f
 |---|---|
 | Auth | `POST /auth/signup, /resend-otp, /verify-otp, /login, /refresh, /logout, /forgot-password, /reset-password`, `GET/PATCH /me` |
 | Catalog and cart | `GET /catalog`, `POST /cart/recommendations`, `GET/POST/PATCH/DELETE /cart…`, `POST /cart/merge` |
-| Orders | `POST /checkout`, `/checkout/session`, `/checkout/verify`, `/webhooks/razorpay`, `GET /orders`, `GET /availability?date=` |
-| Downloads | `GET /downloads/{order_item_id}?exp=&sig=` (signed, expiring; redirects a paid buyer to a 5-minute storage link; with translations it first asks for the language, `&lang=en\|zh\|ja\|es`) |
+| Orders | `POST /checkout`, `/checkout/session`, `/checkout/verify`, `/checkout/guest`, `/checkout/guest/verify`, `/webhooks/razorpay`, `GET /orders`, `GET /availability?date=` |
+| Downloads | `GET /downloads/{order_item_id}?exp=&sig=` (signed, expiring; redirects a paid buyer to a 5-minute storage link; with translations it first shows a page with the buyer's own language as the main button and the others below, `&lang=en\|zh\|ja\|es`) |
 | Book languages | admin `GET /admin/translations`, `POST /admin/translations/upload-url`, `DELETE /admin/translations/{item_id}/{lang}`; `GET /catalog` lists `languages` per book and course |
 | Retreat enquiries | `POST /retreat-enquiries` (website form: saves, thanks the guest, emails `RETREAT_NOTIFY_EMAILS`); admin `GET/POST /admin/retreat-enquiries`, `GET/PATCH /admin/retreat-enquiries/{id}` (status new/replied/booked/closed, notes; POST logs WhatsApp/email/phone enquiries, later Mira/Make) |
 | Contact Us leads | `POST /contact-leads` (floating Contact Us form, the free reading app `numbersayso_app` and the WizTec page `wiztec`: saves the person with consent, then the site opens WhatsApp); admin `GET /admin/contact-leads`, `PATCH /admin/contact-leads/{id}` |
@@ -81,6 +81,10 @@ utm tags, referrer host, landing path; nothing personal). It is stored as `chann
 before that migration runs the rows are saved without it. Every email the site sends is written to `email_log`
 (the daily jobs and newsletters keep their own rows). The order email ends with a receipt (number `ML-xxxxxxxx`,
 date, Razorpay payment reference, each item, total).
+
+Guest checkout: `/checkout/guest` takes an email, an optional name and phone, and the item ids (a name is required for a
+session). The order has no `user_id` until the buyer proves the email is theirs (sign-up code or sign-in); then
+`link_guest_orders` moves it, and its bookings, to the account.
 
 Payments: the server computes the price and creates the Razorpay order; `/checkout/verify` checks the signature and the
 webhook is a safety net. Both go through one idempotent routine, so replays never double-book or double-email.
@@ -103,7 +107,8 @@ the bucket to private is `python -m app.tools.secure_downloads` (`--dry-run`, `-
 A translated copy is a file `translations/<item_id>.<zh|ja|es>.<time>-<random>.<pdf|zip>` in the same private bucket: no
 table and no migration. The newest file per item and language is the one delivered, to past buyers too. Files go in
 through the admin tab "Book languages", which refuses to work while the bucket is public; "Stop offering" moves them to
-`translations-withdrawn/`. One purchase covers every language. The list is cached for 5 minutes; if storage does not
+`translations-withdrawn/`. One purchase covers every language; the buyer's own (the one they shopped in) is offered first, English when theirs
+does not exist yet. The list is cached for 5 minutes; if storage does not
 answer, the shop carries on in English (`app/modules/downloads/translations.py`).
 
 ### Email languages

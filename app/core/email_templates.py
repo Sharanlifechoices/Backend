@@ -227,9 +227,9 @@ def purchase_email(name: str, items: list[dict], total_label: str, receipt: dict
             links += f"<p><strong>{escape(book_label(b, lang))}</strong>{escape(t(' - your link is being prepared, just reply to this email.'))}</p>"
     if any(b.get("pdf_url") for b in books):
         works = (
-            "For your security, these links work for {days} days. After that, sign in at {site} and open My purchases on your profile for a fresh one."
+            "For your security, these links work for {days} days. After that, sign in at {site} (or create an account with this same email address) and open My purchases on your profile for a fresh one."
             if many else
-            "For your security, this link works for {days} days. After that, sign in at {site} and open My purchases on your profile for a fresh one."
+            "For your security, this link works for {days} days. After that, sign in at {site} (or create an account with this same email address) and open My purchases on your profile for a fresh one."
         )
         links += f'<p style="font-size:12px;color:#8a87a6">{escape(t(works, days=DOWNLOAD_LINK_DAYS, site=SITE_LABEL))}</p>'
     ready = t(

@@ -428,10 +428,25 @@ TEXTS: dict[str, dict[str, str]] = {
         "ja": "{day} {time}（{city}）",
         "es": "{day}, {time} en {city}",
     },
-    "Choose your language (选择语言 · 言語を選ぶ · Elige tu idioma). Your purchase includes all of them, so you can come back for another.": {
-        "zh": "请选择语言。您的购买包含所有语言版本，您可以随时回来下载其他语言。",
-        "ja": "言語をお選びください。ご購入にはすべての言語版が含まれていますので、あとで別の言語もダウンロードできます。",
-        "es": "Elige tu idioma. Tu compra los incluye todos, así que puedes volver por otro cuando quieras.",
+    "Your copy is ready.": {
+        "zh": "您的电子书已准备好。",
+        "ja": "ダウンロードの準備ができました。",
+        "es": "Tu ejemplar está listo.",
+    },
+    "Your copy is ready in English. It is not available in your language yet.": {
+        "zh": "英文版已准备好。目前还没有中文版。",
+        "ja": "英語版のご用意ができました。日本語版はまだございません。",
+        "es": "Tu ejemplar está listo en inglés. Todavía no está disponible en español.",
+    },
+    "Download in {language}": {
+        "zh": "下载{language}版",
+        "ja": "{language}版をダウンロード",
+        "es": "Descargar en {language}",
+    },
+    "Prefer another language? They are all included:": {
+        "zh": "想要其他语言？您的购买已包含所有语言版本：",
+        "ja": "ほかの言語をご希望ですか。ご購入にすべて含まれています：",
+        "es": "¿Prefieres otro idioma? Están todos incluidos:",
     },
     "Go to My purchases": {
         "zh": "前往“我的购买”",
@@ -573,15 +588,15 @@ TEXTS: dict[str, dict[str, str]] = {
         "ja": "このメールは、当サイトで無料の NumberSaySo リーディングを受け、ご連絡に同意された方にお送りしています。",
         "es": "Recibes este correo porque hiciste una lectura gratuita de NumberSaySo en nuestro sitio y nos pediste seguir en contacto.",
     },
-    "For your security, these links work for {days} days. After that, sign in at {site} and open My purchases on your profile for a fresh one.": {
-        "zh": "为了您的安全，这些链接在 {days} 天内有效。之后请登录 {site}，在个人资料的“我的购买”中获取新链接。",
-        "ja": "安全のため、これらのリンクの有効期間は {days} 日間です。その後は {site} にログインし、プロフィールの「購入履歴」から新しいリンクを取得してください。",
-        "es": "Por tu seguridad, estos enlaces funcionan durante {days} días. Después, inicia sesión en {site} y abre Mis compras en tu perfil para obtener uno nuevo.",
+    "For your security, these links work for {days} days. After that, sign in at {site} (or create an account with this same email address) and open My purchases on your profile for a fresh one.": {
+        "zh": "为了您的安全，这些链接在 {days} 天内有效。之后请登录 {site}（或用同一邮箱地址注册账户），在个人资料的“我的购买”中获取新链接。",
+        "ja": "安全のため、これらのリンクの有効期間は {days} 日間です。その後は {site} にログイン（または同じメールアドレスでアカウントを作成）し、プロフィールの「購入履歴」から新しいリンクを取得してください。",
+        "es": "Por tu seguridad, estos enlaces funcionan durante {days} días. Después, inicia sesión en {site} (o crea una cuenta con este mismo correo) y abre Mis compras en tu perfil para obtener uno nuevo.",
     },
-    "For your security, this link works for {days} days. After that, sign in at {site} and open My purchases on your profile for a fresh one.": {
-        "zh": "为了您的安全，此链接在 {days} 天内有效。之后请登录 {site}，在个人资料的“我的购买”中获取新链接。",
-        "ja": "安全のため、このリンクの有効期間は {days} 日間です。その後は {site} にログインし、プロフィールの「購入履歴」から新しいリンクを取得してください。",
-        "es": "Por tu seguridad, este enlace funciona durante {days} días. Después, inicia sesión en {site} y abre Mis compras en tu perfil para obtener uno nuevo.",
+    "For your security, this link works for {days} days. After that, sign in at {site} (or create an account with this same email address) and open My purchases on your profile for a fresh one.": {
+        "zh": "为了您的安全，此链接在 {days} 天内有效。之后请登录 {site}（或用同一邮箱地址注册账户），在个人资料的“我的购买”中获取新链接。",
+        "ja": "安全のため、このリンクの有効期間は {days} 日間です。その後は {site} にログイン（または同じメールアドレスでアカウントを作成）し、プロフィールの「購入履歴」から新しいリンクを取得してください。",
+        "es": "Por tu seguridad, este enlace funciona durante {days} días. Después, inicia sesión en {site} (o crea una cuenta con este mismo correo) y abre Mis compras en tu perfil para obtener uno nuevo.",
     },
     "Twin share": {
         "zh": "双人间（合住）",
@@ -648,10 +663,10 @@ TEXTS: dict[str, dict[str, str]] = {
         "ja": "このダウンロードリンクは有効期限が切れています",
         "es": "Este enlace de descarga ha vencido",
     },
-    "For your security, download links only work for a limited time. Sign in and open My purchases on your profile for a fresh link. If you need help, just reply to your order email.": {
-        "zh": "为了您的安全，下载链接只在限定时间内有效。请登录并在个人资料的“我的购买”中获取新链接。如需帮助，请直接回复您的订单邮件。",
-        "ja": "安全のため、ダウンロードリンクには有効期限があります。ログインして、プロフィールの「購入履歴」から新しいリンクを取得してください。お困りの場合は、ご注文のメールにご返信ください。",
-        "es": "Por tu seguridad, los enlaces de descarga solo funcionan por un tiempo limitado. Inicia sesión y abre Mis compras en tu perfil para obtener uno nuevo. Si necesitas ayuda, solo responde al correo de tu pedido.",
+    "For your security, download links only work for a limited time. Sign in (or create an account with the email you bought with) and open My purchases on your profile for a fresh link. If you need help, just reply to your order email.": {
+        "zh": "为了您的安全，下载链接只在限定时间内有效。请登录（或用购买时的邮箱注册账户），并在个人资料的“我的购买”中获取新链接。如需帮助，请直接回复您的订单邮件。",
+        "ja": "安全のため、ダウンロードリンクには有効期限があります。ログイン（またはご購入時のメールアドレスでアカウントを作成）して、プロフィールの「購入履歴」から新しいリンクを取得してください。お困りの場合は、ご注文のメールにご返信ください。",
+        "es": "Por tu seguridad, los enlaces de descarga solo funcionan por un tiempo limitado. Inicia sesión (o crea una cuenta con el correo que usaste al comprar) y abre Mis compras en tu perfil para obtener uno nuevo. Si necesitas ayuda, solo responde al correo de tu pedido.",
     },
     "This download link is not valid": {
         "zh": "此下载链接无效",

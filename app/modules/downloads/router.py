@@ -1,8 +1,8 @@
 """GET /downloads/{order_item_id}: the only way to reach a paid book or course file.
 
 Opened straight from an email or the website, so it answers with a small page (not JSON) when the
-link cannot be used. When the book also exists in other languages, the same link first shows a small page with
-one button per language (`&lang=`): one purchase covers them all, so every link ever sent keeps working and also
+link cannot be used. When the book also exists in other languages, the same link first shows a small page: a
+button for the buyer's own language (`&ui=`, kept with the order) and links to the rest (`&lang=`). One purchase covers them all, so every link ever sent keeps working and also
 reaches translations added later. GET changes nothing, so mail scanners that prefetch links do no harm.
 """
 
@@ -47,15 +47,15 @@ def _page(title: str, message: str, status_code: int, buttons: str = "", ui: str
         "color:#f8f7ff;font-family:Arial,sans-serif}.c{max-width:440px;margin:16px;padding:32px;background:#0f0f2d;border-radius:16px;"
         "text-align:center}h1{color:#d4a853;font-size:22px}a.b{display:inline-block;margin-top:16px;padding:12px 24px;"
         "border-radius:999px;background:#d4a853;color:#1a1204;font-weight:bold;text-decoration:none;"
-        f'font-size:15px}}a.l{{display:block}}</style></head><body><div class="c"><h1>{escape(title)}</h1><p>{escape(message)}</p>'
+        f'font-size:15px}}a.l{{display:block}}a.o{{color:#d4a853;display:inline-block;padding:8px 4px}}.s{{margin:24px 0 0;font-size:14px;color:#b0adc8}}</style></head><body><div class="c"><h1>{escape(title)}</h1><p>{escape(message)}</p>'
         f'{buttons}</div></body></html>'
     )
     return HTMLResponse(html, status_code=status_code, headers=_NO_STORE)
 
 
 _EXPIRED = ("This download link has expired",
-            "For your security, download links only work for a limited time. Sign in and open My purchases on your profile "
-            "for a fresh link. If you need help, just reply to your order email.")
+            "For your security, download links only work for a limited time. Sign in (or create an account with the "
+            "email you bought with) and open My purchases on your profile for a fresh link. If you need help, just reply to your order email.")
 _INVALID = ("This download link is not valid",
             "The link looks incomplete or was changed. Please use the link from your order email, or sign in and open "
             "My purchases on your profile.")
@@ -70,13 +70,19 @@ _UNAVAILABLE = ("We could not prepare your download",
 _LABELS = {"en": ("en", "English"), "zh": ("zh-Hans", "简体中文"), "ja": ("ja", "日本語"), "es": ("es", "Español")}
 
 
-def _choose_language(title: str, order_item_id: str, exp: int, sig: str, langs: list[str], ui: str) -> HTMLResponse:
-    def button(code: str) -> str:
-        tag, label = _LABELS[code]
+def _ready(title: str, order_item_id: str, exp: int, sig: str, langs: list[str], ui: str) -> HTMLResponse:
+    """The buyer's own language is the one big button; English and the rest stay one tap away, in case they prefer them."""
+    def link(code: str, css: str, text: str) -> str:
+        tag = _LABELS[code][0]
         href = f"/downloads/{order_item_id}?{urlencode({'exp': exp, 'sig': sig, 'lang': code, **({} if ui == 'en' else {'ui': ui})})}"
-        return f'<a class="b l" lang="{tag}" href="{escape(href, quote=True)}">{label}</a>'
-    return _page(title, "Choose your language (选择语言 · 言語を選ぶ · Elige tu idioma). Your purchase includes all of them, so you can come back for another.",
-                 200, "".join(button(c) for c in sorted(langs, key=lambda c: c != ui)), ui)  # the buyer's own language first
+        return f'<a class="{css}" lang="{tag}" href="{escape(href, quote=True)}">{escape(text)}</a>'
+    own = ui if ui in langs else "en"
+    message = ("Your copy is ready in English. It is not available in your language yet."
+               if own != ui else "Your copy is ready.")
+    others = " · ".join(link(c, "o", _LABELS[c][1]) for c in langs if c != own)
+    return _page(title, message, 200,
+                 link(own, "b l", tr(ui, "Download in {language}", language=_LABELS[own][1]))
+                 + f'<p class="s">{escape(tr(ui, "Prefer another language? They are all included:"))}<br>{others}</p>', ui)
 
 
 @router.get("/downloads/{order_item_id}", response_class=HTMLResponse,
@@ -105,7 +111,7 @@ async def download(
     item = catalog.get(line["item_id"]) or {}
     others = await run_in_threadpool(translations.for_item, line["item_id"])
     if lang is None and others and item.get("pdf_url"):
-        return _choose_language(item.get("title") or "Your download", order_item_id, exp, sig, ["en", *others], ui)
+        return _ready(item.get("title") or "Your download", order_item_id, exp, sig, ["en", *others], ui)
     picked = others.get(lang) if lang else None
     if lang not in (None, "en") and picked is None:  # withdrawn since the page was opened: never hand over a different language
         log_event(_log, "download language not available", {"item_id": line["item_id"], "lang": lang}, level=logging.WARNING)

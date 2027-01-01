@@ -52,7 +52,8 @@ Each junction has a check in code and a guard from the Kavach team 1-9 (the secu
 - **Email not configured** -> `EMAIL_MODE=mock` writes emails to the log instead of sending.
 - **Mira on WhatsApp switched off** (`MIRA_WHATSAPP`, the normal state until Sharan says otherwise) -> no "Ask Mira" link shows and she answers nobody. When on, she answers only people booking a personal session; everyone else on Sharan's number gets silence.
 - **GA4, ElevenLabs or Telnyx keys missing** -> the Insights cards say "not connected yet"; nothing else breaks.
-- **Guest cart** -> kept in the browser until sign-in, then merged on the server.
+- **Guest cart** -> kept in the browser until it is paid for, or until sign-in, then merged on the server.
+- **Guest checkout** -> a buyer without an account pays with just an email (`/checkout/guest`). The order waits without an owner and joins their account when they sign up or sign in with that email.
 
 ## 4. How a change travels (the workflow manual)
 

@@ -1,5 +1,7 @@
 """Books and courses in Chinese, Japanese and Spanish: what is offered, what is delivered, how files get in."""
 
+import re
+
 import pytest
 from urllib.parse import parse_qs, urlsplit
 
@@ -85,6 +87,16 @@ def test_buttons_on_the_language_page_work(ctx, translations, signed):
     Links().feed(ctx.get(_path(_bought_book_link(ctx)), follow_redirects=False).text)
     assert [parse_qs(urlsplit(h).query)["lang"] for h in hrefs] == [["en"], ["ja"]]
     assert [ctx.get(h, follow_redirects=False).status_code for h in hrefs] == [302, 302]
+
+
+@pytest.mark.parametrize("ui,main,rest", [("ja", "ja", ["en", "zh"]), ("en", "en", ["zh", "ja"]), ("es", "en", ["zh", "ja"])])
+def test_the_buyers_own_language_comes_first_and_english_when_it_is_missing(ctx, translations, signed, ui, main, rest):
+    translations.put("book-1.zh.1-a.pdf")
+    translations.put("book-1.ja.1-a.pdf")
+    page = ctx.get(_path(_bought_book_link(ctx)) + ("" if ui == "en" else f"&ui={ui}"), follow_redirects=False).text
+    links = re.findall(r'class="(b l|o)"[^>]*href="[^"]*lang=(\w\w)', page)
+    assert links == [("b l", main), *(("o", c) for c in rest)]
+    assert ("en inglés" in page) == (ui == "es")
 
 
 def test_missing_language_is_refused_not_swapped_for_english(ctx, translations, signed):
