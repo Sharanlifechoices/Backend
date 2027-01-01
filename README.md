@@ -46,7 +46,7 @@ it restarts the "new contacts" count), and that webhook's bodies are never logge
 | Auth | `POST /auth/signup, /resend-otp, /verify-otp, /login, /refresh, /logout, /forgot-password, /reset-password`, `GET/PATCH /me` |
 | Catalog and cart | `GET /catalog`, `POST /cart/recommendations`, `GET/POST/PATCH/DELETE /cart…`, `POST /cart/merge` |
 | Orders | `POST /checkout`, `/checkout/session`, `/checkout/verify`, `/webhooks/razorpay`, `GET /orders`, `GET /availability?date=` |
-| Downloads | `GET /downloads/{order_item_id}?exp=&sig=` (signed, expiring; redirects a paid buyer to a 5-minute storage link; with translations it first asks for the language, `&lang=en\|zh\|ja\|es`) |
+| Downloads | `GET /downloads/{order_item_id}?exp=&sig=` (signed, expiring; redirects a paid buyer to a 5-minute storage link; with translations it first shows a page with the buyer's own language as the main button and the others below, `&lang=en\|zh\|ja\|es`) |
 | Book languages | admin `GET /admin/translations`, `POST /admin/translations/upload-url`, `DELETE /admin/translations/{item_id}/{lang}`; `GET /catalog` lists `languages` per book and course |
 | Retreat enquiries | `POST /retreat-enquiries` (website form: saves, thanks the guest, emails `RETREAT_NOTIFY_EMAILS`); admin `GET/POST /admin/retreat-enquiries`, `GET/PATCH /admin/retreat-enquiries/{id}` (status new/replied/booked/closed, notes; POST logs WhatsApp/email/phone enquiries, later Mira/Make) |
 | Contact Us leads | `POST /contact-leads` (floating Contact Us form, the free reading app `numbersayso_app` and the WizTec page `wiztec`: saves the person with consent, then the site opens WhatsApp); admin `GET /admin/contact-leads`, `PATCH /admin/contact-leads/{id}` |
@@ -85,7 +85,8 @@ the bucket to private is `python -m app.tools.secure_downloads` (`--dry-run`, `-
 A translated copy is a file `translations/<item_id>.<zh|ja|es>.<time>-<random>.<pdf|zip>` in the same private bucket: no
 table and no migration. The newest file per item and language is the one delivered, to past buyers too. Files go in
 through the admin tab "Book languages", which refuses to work while the bucket is public; "Stop offering" moves them to
-`translations-withdrawn/`. One purchase covers every language. The list is cached for 5 minutes; if storage does not
+`translations-withdrawn/`. One purchase covers every language; the buyer's own (the one they shopped in) is offered first, English when theirs
+does not exist yet. The list is cached for 5 minutes; if storage does not
 answer, the shop carries on in English (`app/modules/downloads/translations.py`).
 
 ### Email languages
