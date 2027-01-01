@@ -128,8 +128,9 @@ class OrdersRepo:
     # -- availability -----------------------------------------------------------------
     def unavailable_slots(self, day: str) -> list[str]:
         blocked = self._db.table("availability").select("blocked_slots").eq("day", day).limit(1).execute().data
+        # A paid session takes its time at once (status pending); only cancelling the booking opens it again.
         taken = (
-            self._db.table("bookings").select("slot").eq("booking_date", day).eq("status", "confirmed").execute().data
+            self._db.table("bookings").select("slot").eq("booking_date", day).neq("status", "cancelled").execute().data
         )
         return sorted({*(current_blocks(blocked[0]["blocked_slots"]) if blocked else []), *(b["slot"] for b in taken)})
 

@@ -87,6 +87,19 @@ def test_guest_time_zone_is_kept_for_sessions_only(guest):
     assert buy(guest, [session_line()], full_name="Asha Rao", timezone="nonsense").status_code == 200
 
 
+def test_guest_order_is_answered_in_the_page_language(guest):
+    paid = settle(guest, buy(guest, lang="es").json()).json()
+    assert guest.repo.orders[0]["attribution"]["lang"] == "es"
+    assert paid["confirmation_email"]["search_for"] in guest.sent[0]["subject"]
+    assert "crea una cuenta con este mismo correo" in guest.sent[0]["html"]
+
+
+def test_expired_link_page_is_translated_word_for_word():
+    from app.core.translations import TEXTS
+    from app.modules.downloads import router as downloads
+    assert all(text in TEXTS for page in (downloads._EXPIRED, downloads._INVALID) for text in page)
+
+
 def test_forged_guest_signature_delivers_nothing(guest):
     body = buy(guest).json()
     assert settle(guest, body, signature="0" * 64).status_code == 400

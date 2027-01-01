@@ -11,6 +11,7 @@ from app.core.attribution import attribution_fields
 from app.core.config import settings
 from app.core.email import EmailError, send_email
 from app.core.email_templates import otp_email, welcome_email
+from app.core.languages import remember_lang
 from app.core.logging_setup import log_event
 from app.core.rate_limit import check_key, rate_limit
 from app.core.supabase_client import get_service_client
@@ -45,7 +46,7 @@ def get_otp_service() -> OtpService:
     return OtpService(SupabaseOtpStore(get_service_client()))
 
 
-async def _send_otp(otp: OtpService, email: str, name: str, purpose: str) -> None:
+async def _send_otp(otp: OtpService, email: str, name: str, purpose: str, lang: str) -> None:
     """Issue a code and email it. Cooldown -> 429; email failure -> 502."""
     try:
         code = await run_in_threadpool(otp.issue, email, purpose)
@@ -55,7 +56,7 @@ async def _send_otp(otp: OtpService, email: str, name: str, purpose: str) -> Non
             detail=f"Please wait {exc.retry_after}s before requesting another code.",
             headers={"Retry-After": str(exc.retry_after)},
         )
-    subject, html = otp_email(name, code, purpose)
+    subject, html = otp_email(name, code, purpose, lang)
     try:
         await send_email(to=email, subject=subject, html=html, kind=f"otp-{purpose}")
     except EmailError:
@@ -97,14 +98,14 @@ async def signup(
         except be.DuplicateUser:
             raise HTTPException(status.HTTP_409_CONFLICT, detail="An account with this email already exists. Please sign in.")
 
-    fields = attribution_fields(body.attribution)
+    fields = remember_lang(attribution_fields(body.attribution), body.lang)
     if fields and user_id:
         try:  # nice to have for the Insights tab; never blocks a sign-up (e.g. before migration 0018)
             await run_in_threadpool(backend.set_first_attribution, user_id, fields)
         except Exception as exc:
             log_event(_log, "signup attribution not saved (ignored)", {"error": type(exc).__name__}, level=logging.WARNING)
 
-    await _send_otp(otp, body.email, body.full_name, "signup")
+    await _send_otp(otp, body.email, body.full_name, "signup", body.lang)
     return {"message": "Verification code sent", "email": body.email, "resend_after": settings.otp_resend_cooldown_seconds}
 
 
@@ -116,7 +117,7 @@ async def resend_otp(
     profile = await run_in_threadpool(backend.profile_by_email, body.email)
     # Generic response whether or not a pending account exists (no enumeration).
     if profile and not await run_in_threadpool(backend.is_confirmed, profile["user_id"]):
-        await _send_otp(otp, body.email, profile.get("full_name", ""), "signup")
+        await _send_otp(otp, body.email, profile.get("full_name", ""), "signup", body.lang)
     return {"message": "If a pending signup exists for this email, a new code has been sent"}
 
 
@@ -136,7 +137,7 @@ async def verify_otp(
     await run_in_threadpool(backend.confirm_email, profile["user_id"])
     await _link_guest_orders(orders, profile["user_id"], body.email)
     try:
-        subject, html = welcome_email(profile.get("full_name", ""))
+        subject, html = welcome_email(profile.get("full_name", ""), body.lang)
         await send_email(to=body.email, subject=subject, html=html, kind="welcome")
     except EmailError:
         log_event(_log, "welcome email failed (ignored)", {"email": body.email}, level=logging.WARNING)
@@ -187,7 +188,7 @@ async def forgot_password(
             status.HTTP_404_NOT_FOUND,
             detail="We couldn't find an account with this email. Check the spelling or create an account.",
         )
-    await _send_otp(otp, body.email, profile.get("full_name", ""), "reset")  # cooldown (429) / send failure (502) reach the user
+    await _send_otp(otp, body.email, profile.get("full_name", ""), "reset", body.lang)  # cooldown (429) / send failure (502) reach the user
     return {"message": "A reset code has been sent to your email."}
 
 

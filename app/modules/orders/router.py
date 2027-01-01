@@ -17,7 +17,8 @@ from pydantic import BaseModel, EmailStr, Field, field_validator
 
 from app.core.attribution import Attribution, attribution_fields
 from app.core.config import settings
-from app.core.email_templates import BOOK_SUBJECT_SEARCH
+from app.core.email_templates import subject_search
+from app.core.languages import WithLang, remember_lang, stored_lang
 from app.core.logging_setup import log_event
 from app.core.rate_limit import rate_limit
 from app.core.scheduling import BOOKING_WINDOW_DAYS, SLOTS, closed_slots, known_timezone, today_sgt
@@ -41,7 +42,7 @@ router = APIRouter(tags=["orders"])
 _WEBHOOK_EVENTS = {"payment.captured", "order.paid"}
 
 
-class CheckoutMeta(BaseModel):
+class CheckoutMeta(WithLang):  # `lang`: the order email, receipt and later follow-up are written in it
     attribution: Optional[Attribution] = None  # where the buyer first came from (no personal details)
     timezone: str = ""  # the buyer's own time zone, so messages can show a session in both times
 
@@ -118,7 +119,7 @@ async def _account_buyer(user: CurrentUser, backend: AuthBackend) -> Buyer:
 async def _start_checkout(
     buyer: Buyer, lines: list[dict], source: str, catalog: CatalogRepo,
     repo: OrdersRepo, razorpay: RazorpayClient, attribution: Optional[Attribution] = None,
-    timezone: str = "",
+    timezone: str = "", lang: str = "en",
 ) -> dict:
     if not lines:
         raise HTTPException(status.HTTP_400_BAD_REQUEST, detail="Your cart is empty")
@@ -142,7 +143,7 @@ async def _start_checkout(
 
     total, currency = sum(i["price_minor"] for i in items), items[0]["currency"]
 
-    origin = attribution_fields(attribution)
+    origin = remember_lang(attribution_fields(attribution), lang)
     if timezone and any(i["preferred_date"] for i in items):
         origin["attribution"] = {**origin.get("attribution", {}), "timezone": timezone}  # kept in this JSON column: no migration
 
@@ -179,7 +180,7 @@ async def checkout(
     """Pay for everything currently in the server-side cart."""
     lines = await run_in_threadpool(cart.lines, user.id)
     return await _start_checkout(await _account_buyer(user, backend), lines, "cart", catalog, repo, razorpay,
-                                 body.attribution if body else None, body.timezone if body else "")
+                                 body.attribution if body else None, body.timezone if body else "", body.lang if body else "en")
 
 
 @router.post("/checkout/session", dependencies=[Depends(rate_limit("checkout", 20, 600))])
@@ -194,7 +195,7 @@ async def checkout_session(
         raise HTTPException(status.HTTP_400_BAD_REQUEST, detail="Please choose a session to book")
     line = {"item_id": body.item_id, "preferred_date": body.preferred_date, "preferred_time": body.preferred_time}
     return await _start_checkout(await _account_buyer(user, backend), [line], "direct", catalog, repo, razorpay,
-                                 body.attribution, body.timezone)
+                                 body.attribution, body.timezone, body.lang)
 
 
 @router.post("/checkout/guest", dependencies=[Depends(rate_limit("checkout", 20, 600))])
@@ -207,17 +208,17 @@ async def checkout_guest(
     if len(body.full_name) < 2 and any((catalog.get(i["item_id"]) or {}).get("requires_schedule") for i in lines):
         raise HTTPException(status.HTTP_400_BAD_REQUEST, detail="Please add your name so we know who the session is for")
     buyer = Buyer(email=body.email, name=body.full_name, phone=body.phone)
-    return await _start_checkout(buyer, lines, "cart", catalog, repo, razorpay, body.attribution, body.timezone)
+    return await _start_checkout(buyer, lines, "cart", catalog, repo, razorpay, body.attribution, body.timezone, body.lang)
 
 
 def _order_view(order: dict, items: list[dict], catalog: CatalogRepo | None = None) -> dict:
-    out_items = []
+    out_items, lang = [], stored_lang(order)
     for i in items:
         view = {k: i.get(k) for k in ("item_id", "type", "title", "subtitle", "price_minor", "currency", "preferred_date", "preferred_time")}
         if catalog and is_deliverable(i["type"]) and order["status"] == "paid":
             # owner-only, expiring link to the download endpoint; the file's own address is never sent to the browser
             has_file = bool((catalog.get(i["item_id"]) or {}).get("pdf_url"))
-            view["pdf_url"] = download_link(i["id"], PAGE_LINK_SECONDS) if has_file and i.get("id") else None
+            view["pdf_url"] = download_link(i["id"], PAGE_LINK_SECONDS, ui=lang) if has_file and i.get("id") else None
         out_items.append(view)
     view = {
         "id": order["id"], "status": order["status"], "total_minor": order["total_minor"], "currency": order["currency"],
@@ -226,7 +227,7 @@ def _order_view(order: dict, items: list[dict], catalog: CatalogRepo | None = No
     }
     if order["status"] == "paid" and any(is_deliverable(i["type"]) for i in items):
         # lets the checkout-success screen say where the book was sent and what to search for if it is not in the inbox
-        view["confirmation_email"] = {"sent_to": order.get("email"), "search_for": BOOK_SUBJECT_SEARCH, "from": settings.resend_from_email}
+        view["confirmation_email"] = {"sent_to": order.get("email"), "search_for": subject_search(items, lang), "from": settings.resend_from_email}
     return view
 
 

@@ -17,7 +17,7 @@ from fastapi import APIRouter, Depends, Query
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import HTMLResponse, RedirectResponse
 
-from app.core.config import settings
+from app.core.languages import HTML_LANG, known_lang, site_url, tr
 from app.core.logging_setup import log_event
 from app.core.rate_limit import rate_limit
 from app.modules.cart.router import warm_catalog
@@ -34,12 +34,14 @@ router = APIRouter(tags=["downloads"])
 _NO_STORE = {"Cache-Control": "no-store", "Referrer-Policy": "no-referrer"}
 
 
-def _page(title: str, message: str, status_code: int, buttons: str = "") -> HTMLResponse:
+def _page(title: str, message: str, status_code: int, buttons: str = "", ui: str = "en") -> HTMLResponse:
     """`buttons` is ready-made HTML; without it the page offers My purchases."""
-    profile = f"{settings.frontend_url}/profile"
-    buttons = buttons or f'<a class="b" href="{escape(profile, quote=True)}">Go to My purchases</a>'
+    title, message = tr(ui, title), tr(ui, message)
+    profile = site_url(ui, "/profile")
+    buttons = buttons or f'<a class="b" href="{escape(profile, quote=True)}">{escape(tr(ui, "Go to My purchases"))}</a>'
     html = (
-        '<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">'
+        f'<!doctype html><html lang="{HTML_LANG[ui]}"><head>'
+        '<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">'
         '<meta name="robots" content="noindex">'
         f"<title>{escape(title)}</title><style>body{{margin:0;min-height:100vh;display:grid;place-items:center;background:#050510;"
         "color:#f8f7ff;font-family:Arial,sans-serif}.c{max-width:440px;margin:16px;padding:32px;background:#0f0f2d;border-radius:16px;"
@@ -68,13 +70,13 @@ _UNAVAILABLE = ("We could not prepare your download",
 _LABELS = {"en": ("en", "English"), "zh": ("zh-Hans", "简体中文"), "ja": ("ja", "日本語"), "es": ("es", "Español")}
 
 
-def _choose_language(title: str, order_item_id: str, exp: int, sig: str, langs: list[str]) -> HTMLResponse:
+def _choose_language(title: str, order_item_id: str, exp: int, sig: str, langs: list[str], ui: str) -> HTMLResponse:
     def button(code: str) -> str:
         tag, label = _LABELS[code]
-        href = f"/downloads/{order_item_id}?{urlencode({'exp': exp, 'sig': sig, 'lang': code})}"
+        href = f"/downloads/{order_item_id}?{urlencode({'exp': exp, 'sig': sig, 'lang': code, **({} if ui == 'en' else {'ui': ui})})}"
         return f'<a class="b l" lang="{tag}" href="{escape(href, quote=True)}">{label}</a>'
     return _page(title, "Choose your language (选择语言 · 言語を選ぶ · Elige tu idioma). Your purchase includes all of them, so you can come back for another.",
-                 200, "".join(button(c) for c in langs))
+                 200, "".join(button(c) for c in sorted(langs, key=lambda c: c != ui)), ui)  # the buyer's own language first
 
 
 @router.get("/downloads/{order_item_id}", response_class=HTMLResponse,
@@ -84,36 +86,38 @@ async def download(
     exp: int = Query(default=0),
     sig: str = Query(default="", max_length=128),
     lang: Optional[Literal["en", "zh", "ja", "es"]] = Query(default=None),
+    ui: str = Query(default="en", max_length=16),
     repo: OrdersRepo = Depends(get_orders_repo),
     catalog: CatalogRepo = Depends(warm_catalog),
     translations: TranslationStore = Depends(get_translations),
 ):
+    ui = known_lang(ui)
     state = check_link(order_item_id, exp, sig)
     if state != "ok":
         log_event(_log, "download link refused", {"order_item_id": order_item_id[:64], "reason": state}, level=logging.WARNING)
-        return _page(*(_EXPIRED if state == "expired" else _INVALID), status_code=410 if state == "expired" else 403)
+        return _page(*(_EXPIRED if state == "expired" else _INVALID), status_code=410 if state == "expired" else 403, ui=ui)
 
     line = await run_in_threadpool(repo.item_for_download, order_item_id)
     # the link was signed by us, but the order must still be paid (e.g. not refunded and re-marked) at download time
     if not line or line.get("order_status") != "paid" or not is_deliverable(line.get("type", "")):
         log_event(_log, "download refused: not a paid deliverable", {"order_item_id": order_item_id}, level=logging.WARNING)
-        return _page(*_INVALID, status_code=403)
+        return _page(*_INVALID, status_code=403, ui=ui)
     item = catalog.get(line["item_id"]) or {}
     others = await run_in_threadpool(translations.for_item, line["item_id"])
     if lang is None and others and item.get("pdf_url"):
-        return _choose_language(item.get("title") or "Your download", order_item_id, exp, sig, ["en", *others])
+        return _choose_language(item.get("title") or "Your download", order_item_id, exp, sig, ["en", *others], ui)
     picked = others.get(lang) if lang else None
     if lang not in (None, "en") and picked is None:  # withdrawn since the page was opened: never hand over a different language
         log_event(_log, "download language not available", {"item_id": line["item_id"], "lang": lang}, level=logging.WARNING)
-        return _page(*_NO_LANGUAGE, status_code=404)
+        return _page(*_NO_LANGUAGE, status_code=404, ui=ui)
     file_ref = picked.ref if picked else item.get("pdf_url")
     if not file_ref:
         log_event(_log, "download has no file", {"item_id": line["item_id"]}, level=logging.ERROR)
-        return _page(*_UNAVAILABLE, status_code=503)
+        return _page(*_UNAVAILABLE, status_code=503, ui=ui)
     try:
         target = await signed_file_url(file_ref, file_name(item.get("title") or "", picked.lang, picked.ext) if picked else "")
     except Exception as exc:  # StorageError or a network hiccup: a friendly page, never a stack trace
         log_event(_log, "download signing failed", {"item_id": line["item_id"], "error": type(exc).__name__}, level=logging.ERROR)
-        return _page(*_UNAVAILABLE, status_code=503)
+        return _page(*_UNAVAILABLE, status_code=503, ui=ui)
     log_event(_log, "download served", {"order_item_id": order_item_id, "item_id": line["item_id"], "lang": lang or "en"})
     return RedirectResponse(target, status_code=302, headers=_NO_STORE)

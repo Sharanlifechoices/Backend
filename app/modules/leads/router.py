@@ -23,6 +23,7 @@ from pydantic import BaseModel, EmailStr, Field, field_validator
 
 from app.core.admin_auth import AdminIdentity, require_admin
 from app.core.attribution import Attribution, attribution_fields
+from app.core.languages import WithLang, remember_lang
 from app.core.logging_setup import log_event
 from app.core.rate_limit import check_key, rate_limit
 from app.modules.enquiries.router import MARKETING_CONSENT_TEXT
@@ -138,7 +139,7 @@ class TarotDetails(BaseModel):
         return ", ".join(parts) + "."
 
 
-class ContactLead(BaseModel):
+class ContactLead(WithLang):
     name: str = Field(min_length=1, max_length=120)
     email: EmailStr
     phone: str = Field("", max_length=40)
@@ -192,7 +193,7 @@ async def submit_lead(body: ContactLead, repo: LeadsRepo = Depends(get_leads_rep
         "name": body.name, "email": body.email.lower(), "phone": body.phone, "dob": body.dob.isoformat() if body.dob else None,
         "form": body.form, "contact_consent": True, "marketing_consent": body.marketing_consent,
         "consent_text": CONSENT_BY_FORM[body.form] + (" " + MARKETING_CONSENT_TEXT if body.marketing_consent else ""),
-        **attribution_fields(body.attribution),
+        **remember_lang(attribution_fields(body.attribution), body.lang),
     }
     if body.form == "numbersayso_app":
         row["admin_notes"] = (body.details or AppDetails()).note()
