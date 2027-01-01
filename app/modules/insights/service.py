@@ -290,6 +290,8 @@ def summarise(
         "wiztec_leads": {"value": wiztec_now, "previous": wiztec_prev},
         "tarot_leads": {"value": sum(1 for l in l_now if l.get("form") == "tarot_app"),
                         "previous": sum(1 for l in l_prev if l.get("form") == "tarot_app")},
+        "soulmate_sketch_leads": {"value": sum(1 for l in l_now if l.get("form") == "soulmate_sketch"),
+                                  "previous": sum(1 for l in l_prev if l.get("form") == "soulmate_sketch")},
         "paid_orders": {"value": len(paid_now), "previous": len(paid_prev)},
         "emails": {"sent": sent_now, "failed": failed_now,
                    "previous_sent": sum(1 for r in emails_prev if r.get("status") == "sent")},
