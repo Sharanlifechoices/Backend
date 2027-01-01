@@ -193,6 +193,21 @@ TEXTS: dict[str, dict[str, str]] = {
         "ja": "ご予約のセッション：",
         "es": "Tu solicitud de sesión:",
     },
+    "A question about your booking?": {
+        "zh": "对您的预约有疑问？",
+        "ja": "ご予約についてご質問がありますか？",
+        "es": "¿Tienes alguna pregunta sobre tu reserva?",
+    },
+    "Ask Mira, my assistant, on WhatsApp": {
+        "zh": "在 WhatsApp 上询问我的助理 Mira",
+        "ja": "WhatsAppで私のアシスタントMiraに聞く",
+        "es": "Pregúntale a Mira, mi asistente, por WhatsApp",
+    },
+    "She knows your booking by the phone number you gave us, and can move it to another open time.": {
+        "zh": "她会通过您提供的电话号码找到您的预约，并可以为您改到其他空闲时间。",
+        "ja": "お知らせいただいた電話番号からご予約を確認し、別の空き時間に変更することもできます。",
+        "es": "Encuentra tu reserva por el número de teléfono que nos diste y puede cambiarla a otra hora disponible.",
+    },
     "My team will confirm your slot with you personally.": {
         "zh": "我的团队会亲自与您确认时间。",
         "ja": "お時間の確定については、私のチームから直接ご連絡します。",

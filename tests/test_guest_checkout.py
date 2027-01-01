@@ -170,3 +170,11 @@ def test_linking_matches_the_exact_address_and_moves_bookings_too():
     repo._db = type("Db", (), {"table": lambda self, name: _Query(seen, name)})()
     assert repo.link_guest_orders("user-1", "a_b%*c@x.com") == 1
     assert seen == [("orders", r"a\_b\%\*c@x.com"), ("bookings", r"a\_b\%\*c@x.com")]
+
+
+def test_guest_can_ask_for_the_whatsapp_reminder(guest):
+    assert buy(guest, [session_line()], full_name="Asha", reminder_phone="9123 4567").status_code == 200
+    order = guest.repo.orders[-1]
+    assert order["phone"] == "+6591234567" and order["attribution"]["whatsapp_reminder"] == "yes"
+    assert buy(guest, [BOOK], reminder_phone="9123 4567").status_code == 200  # no session: the number is not kept
+    assert not guest.repo.orders[-1]["phone"]

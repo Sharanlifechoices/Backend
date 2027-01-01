@@ -50,6 +50,7 @@ Each junction has a check in code and a guard from the Kavach team 1-9 (the secu
 - **Payment verify can't be reached** -> the Razorpay webhook finishes the order on the server; the buyer sees "payment received, finishing your order".
 - **Signed picture upload not set up yet** -> admin uploads fall back to the old unsigned Cloudinary preset. Remove the fallback once `CLOUDINARY_API_KEY` / `CLOUDINARY_API_SECRET` are on Render and the preset is set to Signed.
 - **Email not configured** -> `EMAIL_MODE=mock` writes emails to the log instead of sending.
+- **Mira on WhatsApp switched off** (`MIRA_WHATSAPP`, the normal state until Sharan says otherwise) -> no "Ask Mira" link shows and she answers nobody. When on, she answers only people booking a personal session; everyone else on Sharan's number gets silence.
 - **GA4, ElevenLabs or Telnyx keys missing** -> the Insights cards say "not connected yet"; nothing else breaks.
 - **Guest cart** -> kept in the browser until it is paid for, or until sign-in, then merged on the server.
 - **Guest checkout** -> a buyer without an account pays with just an email (`/checkout/guest`). The order waits without an owner and joins their account when they sign up or sign in with that email.

@@ -475,3 +475,12 @@ def test_a_paid_slot_closes_until_the_booking_is_cancelled(status, open_again):
     repo = object.__new__(OrdersRepo)
     repo._db = type("Db", (), {"table": lambda self, name: Query(tables[name])})()
     assert repo.unavailable_slots("2027-01-05") == ([] if open_again else ["1:00 PM"])
+
+
+@pytest.mark.parametrize("typed, phone", [("+44 7700 900123", "+447700900123"), ("9123 4567", "+6591234567"), ("07700 900123", None), ("", None)])
+def test_reminder_tick_keeps_the_whatsapp_number_with_the_order(ctx, typed, phone):
+    r = ctx.post("/checkout/session", json={"item_id": "svc-n", "preferred_date": future(), "preferred_time": "1:00 AM", "reminder_phone": typed})
+    order = ctx.repo.orders[-1]
+    assert r.status_code == 200 and (order.get("attribution", {}).get("whatsapp_reminder") == "yes") is bool(phone)
+    if phone:
+        assert order["phone"] == phone

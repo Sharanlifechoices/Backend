@@ -180,7 +180,8 @@ def receipt_html(receipt: dict, lang: str = "en") -> str:
     )
 
 
-def purchase_email(name: str, items: list[dict], total_label: str, receipt: dict | None = None, lang: str = "en") -> tuple[str, str]:
+def purchase_email(name: str, items: list[dict], total_label: str, receipt: dict | None = None, lang: str = "en",
+                   ask_mira: str = "") -> tuple[str, str]:
     """Order confirmation in Sharan's voice. Books and courses get that item's own download link; the numerology
     onboarding letter is only used when a Numbers Say So book is in the order."""
     t = partial(tr, lang)
@@ -198,6 +199,12 @@ def purchase_email(name: str, items: list[dict], total_label: str, receipt: dict
             f"<p>{escape(t('Your session requests:' if len(sessions) > 1 else 'Your session request:'))}</p><ul>{rows}</ul>"
             f"<p>{escape(t('My team will confirm your slot with you personally.'))}</p>"
         )
+        if ask_mira:
+            session_html += (
+                f"<p>{escape(t('A question about your booking?'))} "
+                f'<a href="{escape(ask_mira)}">{escape(t("Ask Mira, my assistant, on WhatsApp"))}</a>. '
+                f"{escape(t('She knows your booking by the phone number you gave us, and can move it to another open time.'))}</p>"
+            )
     paid = receipt_html(receipt, lang) if receipt else f'<p style="font-size:12px;color:#8a87a6">{escape(t("Paid: {total}", total=total_label))}</p>'
 
     if not books:

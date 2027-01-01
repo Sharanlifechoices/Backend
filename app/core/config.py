@@ -93,6 +93,21 @@ class Settings(BaseSettings):
     cloudinary_api_secret: str = Field(default="", validation_alias="CLOUDINARY_API_SECRET")
     cloudinary_upload_folder: str = Field(default="lifechoices-admin", validation_alias="CLOUDINARY_UPLOAD_FOLDER")
 
+    # Mira on WhatsApp (app/modules/mira): personal reading bookings only (Sharan, 2026-12-30). She answers people who
+    # start from an "Ask Mira" link or have a coming session, through the Telnyx API, and thinks with Claude.
+    # Off until MIRA_WHATSAPP=on and both keys are set. She stays quiet in a chat for MIRA_QUIET_HOURS after Sharan
+    # writes to that person from the WhatsApp Business app, or after she passes the chat on.
+    mira_whatsapp: str = Field(default="off", validation_alias="MIRA_WHATSAPP")  # on / off
+    telnyx_api_key: str = Field(default="", validation_alias="TELNYX_API_KEY")
+    # Telnyx needs the messaging profile named for a number that is not its own (Sharan's is a coexistence number)
+    telnyx_messaging_profile_id: str = Field(default="", validation_alias="TELNYX_MESSAGING_PROFILE_ID")
+    mira_reminder_template: str = Field(default="", validation_alias="MIRA_REMINDER_TEMPLATE")  # approved template name; empty = no reminders
+    whatsapp_business_number: str = Field(default="+6589220656", validation_alias="WHATSAPP_BUSINESS_NUMBER")
+    anthropic_api_key: str = Field(default="", validation_alias="ANTHROPIC_API_KEY")
+    mira_model: str = Field(default="claude-haiku-5-5", validation_alias="MIRA_MODEL")
+    mira_quiet_hours: int = Field(default=12, validation_alias="MIRA_QUIET_HOURS")
+    mira_notify_emails: str = Field(default="support@my-lifechoices.com", validation_alias="MIRA_NOTIFY_EMAILS")  # chats she passes on
+
     # Logging
     log_level: str = "INFO"
     log_file: str = "logs/api.log"  # empty string disables the rotating file handler
@@ -107,6 +122,10 @@ class Settings(BaseSettings):
     def cors_origins(self) -> list[str]:
         extras = [o.strip() for o in self.extra_cors_origin.split(",") if o.strip()]
         return [self.frontend_url, *extras]
+
+    @property
+    def mira_notify_list(self) -> list[str]:
+        return [e.strip() for e in self.mira_notify_emails.split(",") if e.strip()]
 
     @property
     def retreat_notify_list(self) -> list[str]:
@@ -131,6 +150,15 @@ class Settings(BaseSettings):
     @property
     def razorpay_enabled(self) -> bool:
         return bool(self.razorpay_key_id and self.razorpay_key_secret)
+
+    @property
+    def mira_enabled(self) -> bool:
+        return self.mira_whatsapp.strip().lower() in ("on", "true", "1", "yes") and bool(
+            self.telnyx_api_key and self.anthropic_api_key and self.whatsapp_business_number)
+
+    @property
+    def mira_reminders_enabled(self) -> bool:
+        return self.mira_enabled and bool(self.mira_reminder_template.strip())
 
 
 @lru_cache

@@ -39,6 +39,24 @@ coexistence with the WhatsApp Business app; webhook `POST /webhooks/telnyx`, mig
 message text and no phone numbers: each contact is a keyed hash (`WHATSAPP_HASH_KEY`, else `OTP_SECRET`; changing
 it restarts the "new contacts" count), and that webhook's bodies are never logged. Without these keys the tab says
 "not connected yet".
+Mira on WhatsApp (optional, `app/modules/mira`, migration 0020; personal session bookings only, Sharan 2026-12-30):
+`MIRA_WHATSAPP=on`, `TELNYX_API_KEY` (sends her replies from `WHATSAPP_BUSINESS_NUMBER`, default +6589220656),
+`ANTHROPIC_API_KEY` (`MIRA_MODEL`, default claude-haiku-5-5), `MIRA_NOTIFY_EMAILS` (chats she passes on). The number is
+Sharan's own, so she answers only people who start from an "Ask Mira" link (`GET /mira/whatsapp`, message ending in
+`#reading`), are in a chat with her from the last 3 days, or have a coming session booked with that same phone number
+(`access.same_person`: country code must agree). Nobody else's text is stored or sent to Claude. She offers open Tuesday and
+Thursday times on both clocks, books with a 30-minute Razorpay payment link (orders `source=whatsapp`; enable the
+`payment_link.paid` event on the Razorpay webhook), confirms and shows a person their own booking,
+moves it to another open time herself (the team gets an email), and collects name and birth date, time and place into
+`bookings.reading_details`. No refunds (Sharan, 2026-12-30); disputes, cancellations and "I want SharanJi" are passed to the team.
+She stays quiet for `MIRA_QUIET_HOURS` (12) after Sharan writes to that person from the phone app or after she passes a chat
+on. Chat memory (`mira_messages`) is keyed by the hashed contact and deleted after 30 days; chat text is never logged.
+`TELNYX_MESSAGING_PROFILE_ID` is needed too: Telnyx does not look the profile up for a number that is not its own.
+Reminder an hour before a session (`mira/reminders.py`): on once `MIRA_REMINDER_TEMPLATE` names a template Meta has approved
+(category UTILITY, language `en`, text = `TEMPLATE_BODY`) and cron-job.org calls `POST /jobs/reminders` every 5 minutes with
+`X-Jobs-Secret`. Only people who agreed get it (tick box at checkout, or their yes to Mira). It follows a moved session,
+skips a cancelled one, and "yes" is noted in `bookings.coming_for`. Every template is charged, also inside the 24-hour window.
+An unpaid link does not hold its time: if two people pay for the same one, the first is confirmed and Mira moves the second.
 
 ## API overview
 | Area | Endpoints |

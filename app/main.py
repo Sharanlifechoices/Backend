@@ -24,6 +24,7 @@ from app.modules.gallery import router as gallery_router
 from app.modules.insights import router as insights_router
 from app.modules.jobs import router as jobs_router
 from app.modules.leads import router as leads_router
+from app.modules.mira import router as mira_router
 from app.modules.orders import router as orders_router
 from app.modules.people import router as people_router
 from app.modules.unsubscribe import router as unsubscribe_router
@@ -84,6 +85,7 @@ def create_app() -> FastAPI:
     app.include_router(people_router.router)
     app.include_router(admin_login.router)
     app.include_router(whatsapp_router.router)
+    app.include_router(mira_router.router)
 
     if settings.supabase_url and settings.supabase_service_role_key:
         from app.core.email import set_recorder

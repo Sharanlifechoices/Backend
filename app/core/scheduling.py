@@ -73,3 +73,9 @@ def customer_time(day: date, slot: str, timezone: str, lang: str = "en") -> str:
         return ""
     clock = local.strftime("%I:%M %p").lstrip("0")
     return tr(lang, "{day}, {time} in {city}", day=nice_date(local.date(), lang), time=clock, city=timezone.split("/")[-1].replace("_", " "))
+
+
+def both_times(day: date, slot: str, timezone: str) -> str:
+    """"Tue 05 Jan 2027, 1:00 AM Singapore time (Mon 04 Jan 2027, 5:00 PM in London)"."""
+    theirs = customer_time(day, slot, timezone)
+    return f"{day.strftime('%a %d %b %Y')}, {slot} Singapore time" + (f" ({theirs})" if theirs else "")

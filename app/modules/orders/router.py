@@ -11,7 +11,7 @@ from dataclasses import dataclass
 from datetime import date, timedelta
 from typing import Optional
 
-from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request, status
+from fastapi import APIRouter, BackgroundTasks, Depends, Header, HTTPException, Query, Request, status
 from fastapi.concurrency import run_in_threadpool
 from pydantic import BaseModel, EmailStr, Field, field_validator
 
@@ -31,6 +31,7 @@ from app.modules.cart.rules import check_line
 from app.modules.catalog.repo import CatalogRepo
 from app.modules.catalog.types import is_deliverable
 from app.modules.downloads.links import PAGE_LINK_SECONDS, download_link
+from app.modules.mira.access import e164
 from app.modules.orders import razorpay as rzp
 from app.modules.orders.razorpay import RazorpayClient, RazorpayError, get_razorpay
 from app.modules.orders.repo import OrdersRepo, get_orders_repo
@@ -45,6 +46,13 @@ _WEBHOOK_EVENTS = {"payment.captured", "order.paid"}
 class CheckoutMeta(WithLang):  # `lang`: the order email, receipt and later follow-up are written in it
     attribution: Optional[Attribution] = None  # where the buyer first came from (no personal details)
     timezone: str = ""  # the buyer's own time zone, so messages can show a session in both times
+
+    reminder_phone: str = ""  # WhatsApp number, sent only when the buyer ticked "remind me one hour before"
+
+    @field_validator("reminder_phone", mode="before")
+    @classmethod
+    def _real_phone(cls, v):
+        return e164(str(v or "")[:40])  # an odd value must never stop a payment
 
     @field_validator("timezone", mode="before")
     @classmethod
@@ -119,7 +127,7 @@ async def _account_buyer(user: CurrentUser, backend: AuthBackend) -> Buyer:
 async def _start_checkout(
     buyer: Buyer, lines: list[dict], source: str, catalog: CatalogRepo,
     repo: OrdersRepo, razorpay: RazorpayClient, attribution: Optional[Attribution] = None,
-    timezone: str = "", lang: str = "en",
+    timezone: str = "", lang: str = "en", reminder_phone: str = "",
 ) -> dict:
     if not lines:
         raise HTTPException(status.HTTP_400_BAD_REQUEST, detail="Your cart is empty")
@@ -147,10 +155,15 @@ async def _start_checkout(
     if timezone and any(i["preferred_date"] for i in items):
         origin["attribution"] = {**origin.get("attribution", {}), "timezone": timezone}  # kept in this JSON column: no migration
 
+    if reminder_phone and any(i["preferred_date"] for i in items):
+        origin["attribution"] = {**origin.get("attribution", {}), "whatsapp_reminder": "yes"}
+    else:
+        reminder_phone = ""
+
     order = await run_in_threadpool(
         repo.create,
         {
-            "user_id": buyer.user_id, "email": buyer.email, "customer_name": buyer.name, "phone": buyer.phone,
+            "user_id": buyer.user_id, "email": buyer.email, "customer_name": buyer.name, "phone": reminder_phone or buyer.phone,
             "source": source, "total_minor": total, "currency": currency, **origin,
         },
         items,
@@ -180,7 +193,8 @@ async def checkout(
     """Pay for everything currently in the server-side cart."""
     lines = await run_in_threadpool(cart.lines, user.id)
     return await _start_checkout(await _account_buyer(user, backend), lines, "cart", catalog, repo, razorpay,
-                                 body.attribution if body else None, body.timezone if body else "", body.lang if body else "en")
+                                 body.attribution if body else None, body.timezone if body else "", body.lang if body else "en",
+                                 body.reminder_phone if body else "")
 
 
 @router.post("/checkout/session", dependencies=[Depends(rate_limit("checkout", 20, 600))])
@@ -195,7 +209,7 @@ async def checkout_session(
         raise HTTPException(status.HTTP_400_BAD_REQUEST, detail="Please choose a session to book")
     line = {"item_id": body.item_id, "preferred_date": body.preferred_date, "preferred_time": body.preferred_time}
     return await _start_checkout(await _account_buyer(user, backend), [line], "direct", catalog, repo, razorpay,
-                                 body.attribution, body.timezone, body.lang)
+                                 body.attribution, body.timezone, body.lang, body.reminder_phone)
 
 
 @router.post("/checkout/guest", dependencies=[Depends(rate_limit("checkout", 20, 600))])
@@ -208,7 +222,7 @@ async def checkout_guest(
     if len(body.full_name) < 2 and any((catalog.get(i["item_id"]) or {}).get("requires_schedule") for i in lines):
         raise HTTPException(status.HTTP_400_BAD_REQUEST, detail="Please add your name so we know who the session is for")
     buyer = Buyer(email=body.email, name=body.full_name, phone=body.phone)
-    return await _start_checkout(buyer, lines, "cart", catalog, repo, razorpay, body.attribution, body.timezone, body.lang)
+    return await _start_checkout(buyer, lines, "cart", catalog, repo, razorpay, body.attribution, body.timezone, body.lang, body.reminder_phone)
 
 
 def _order_view(order: dict, items: list[dict], catalog: CatalogRepo | None = None) -> dict:
@@ -259,8 +273,32 @@ async def verify_guest_payment(
     return await _settle(body, None, catalog, repo)
 
 
+async def _payment_link_paid(event: dict, payment: dict, catalog: CatalogRepo, repo: OrdersRepo, background: BackgroundTasks) -> dict:
+    """A WhatsApp booking made by Mira was paid through its payment link (reference_id = our order id)."""
+    link = ((event.get("payload") or {}).get("payment_link") or {}).get("entity") or {}
+    order = await run_in_threadpool(repo.by_id, str(link.get("reference_id") or ""))
+    if order is None:
+        log_event(_log, "payment link for unknown order", {"reference_id": link.get("reference_id")}, level=logging.WARNING)
+        return {"status": "unknown_order"}
+    if payment.get("amount") != order["total_minor"] or payment.get("currency") != order["currency"]:
+        log_event(_log, "payment link amount mismatch", {"order_id": order["id"], "paid": payment.get("amount")}, level=logging.ERROR)
+        return {"status": "amount_mismatch"}
+    rp_order = payment.get("order_id") or ""
+    if not rp_order:
+        return {"status": "ignored"}
+    if order.get("razorpay_order_id") != rp_order:
+        await run_in_threadpool(repo.attach_razorpay_order, order["id"], rp_order)
+    was_paid = order["status"] == "paid"
+    paid = await fulfil_paid_order(repo, catalog, rp_order, payment.get("id", ""))  # errors -> 500 so Razorpay retries
+    if paid and not was_paid and order.get("source") == "whatsapp":
+        from app.modules.mira.service import confirm_paid_on_whatsapp  # lazy: keeps orders free of Mira when it is off
+
+        background.add_task(confirm_paid_on_whatsapp, paid)
+    return {"status": "ok"}
+
+
 @router.post("/webhooks/razorpay")
-async def razorpay_webhook(request: Request, x_razorpay_signature: Optional[str] = Header(default=None),
+async def razorpay_webhook(request: Request, background: BackgroundTasks, x_razorpay_signature: Optional[str] = Header(default=None),
                            catalog: CatalogRepo = Depends(warm_catalog), repo: OrdersRepo = Depends(get_orders_repo)):
     """Source of truth for payments: still settles the order if the customer closed the tab before /checkout/verify."""
     raw = await request.body()
@@ -272,6 +310,8 @@ async def razorpay_webhook(request: Request, x_razorpay_signature: Optional[str]
         entity = event["payload"]["payment"]["entity"]
     except (ValueError, KeyError, TypeError):
         return {"status": "ignored"}  # e.g. refund or other events we do not handle
+    if event.get("event") == "payment_link.paid":
+        return await _payment_link_paid(event, entity, catalog, repo, background)
     if event.get("event") not in _WEBHOOK_EVENTS:
         return {"status": "ignored"}
 

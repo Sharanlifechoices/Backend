@@ -21,6 +21,7 @@ from app.core.scheduling import customer_time
 from app.modules.catalog.repo import CatalogRepo
 from app.modules.catalog.types import is_deliverable
 from app.modules.downloads.links import EMAIL_LINK_DAYS, download_link
+from app.modules.mira.access import start_link
 from app.modules.orders.repo import OrdersRepo
 
 _log = logging.getLogger(__name__)
@@ -85,7 +86,7 @@ async def send_purchase_confirmation(repo: OrdersRepo, catalog: CatalogRepo, ord
             lines.append({"item_id": i["item_id"], "type": i["type"], "title": i["title"], "subtitle": i.get("subtitle") or "",
                           "pdf_url": _emailed_link(i, current, lang), "detail": _detail(i, timezone, lang)})
         subject, html = purchase_email(order.get("customer_name") or "there", lines, money(order["total_minor"], order["currency"]),
-                                       build_receipt(order, items, lang), lang)
+                                       build_receipt(order, items, lang), lang, start_link())
         await send_email(to=order["email"], subject=subject, html=html, kind="purchase")
         return True
     except Exception as exc:  # EmailError, catalog/db hiccups: never fail a paid order over an email
