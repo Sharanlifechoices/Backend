@@ -38,8 +38,9 @@ def parse_token(token: str) -> Optional[str]:
     return email if hmac.compare_digest(_sign(email), sig) else None
 
 
-def unsubscribe_url(email: str) -> str:
-    return f"{settings.public_api_url}/unsubscribe?token={quote(make_token(email), safe='')}"
+def unsubscribe_url(email: str, lang: str = "en") -> str:
+    page_lang = "" if lang == "en" else f"&lang={lang}"  # only the page's wording; the token alone decides who
+    return f"{settings.public_api_url}/unsubscribe?token={quote(make_token(email), safe='')}{page_lang}"
 
 
 def unsubscribe_headers(email: str) -> dict[str, str]:

@@ -23,6 +23,7 @@ from app.core.attribution import Attribution, attribution_fields
 from app.core.config import settings
 from app.core.email import send_email
 from app.core.email_templates import retreat_ack_email, retreat_notify_email
+from app.core.languages import WithLang, remember_lang, stored_lang
 from app.core.logging_setup import log_event
 from app.core.rate_limit import check_key, rate_limit
 from app.modules.enquiries.repo import STATUSES, EnquiriesRepo, get_enquiries_repo
@@ -75,7 +76,7 @@ class EnquiryFields(BaseModel):
         return d
 
 
-class WebsiteEnquiry(EnquiryFields):
+class WebsiteEnquiry(EnquiryFields, WithLang):
     email: EmailStr  # the website form always needs an email for the thank-you
     contact_consent: bool
     company: str = Field("", max_length=200)  # hidden honeypot field: real people leave it empty
@@ -117,7 +118,7 @@ async def _send_emails(repo: EnquiriesRepo, enquiry: dict, acknowledge: bool) ->
     """Background task. An email problem never loses the enquiry: it is already saved."""
     if acknowledge and enquiry.get("email"):
         try:
-            subject, html = retreat_ack_email(enquiry)
+            subject, html = retreat_ack_email(enquiry, stored_lang(enquiry))
             await send_email(to=enquiry["email"], subject=subject, html=html, kind="retreat-ack")
             await run_in_threadpool(repo.mark, enquiry["id"], "acknowledged_at")
         except Exception as exc:
@@ -143,7 +144,7 @@ async def submit_enquiry(body: WebsiteEnquiry, background: BackgroundTasks, repo
     check_key(f"retreat-enquiry:email:{body.email.lower()}", 3, 3600)
     row = {**body.row(), "source": "website", "contact_consent": True,
            "consent_text": CONTACT_CONSENT_TEXT + (" " + MARKETING_CONSENT_TEXT if body.marketing_consent else ""),
-           **attribution_fields(body.attribution)}
+           **remember_lang(attribution_fields(body.attribution), body.lang)}
     enquiry = await run_in_threadpool(repo.create, row)
     log_event(_log, "retreat enquiry received", {"enquiry_id": enquiry["id"], "source": "website"})
     background.add_task(_send_emails, repo, enquiry, True)

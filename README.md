@@ -88,6 +88,13 @@ through the admin tab "Book languages", which refuses to work while the bucket i
 `translations-withdrawn/`. One purchase covers every language. The list is cached for 5 minutes; if storage does not
 answer, the shop carries on in English (`app/modules/downloads/translations.py`).
 
+### Email languages
+Customer emails (codes, receipts, book mails, reminders, birthday, follow-ups, enquiry thank-you) go out in the language
+of the page the person was on: the website sends `lang` (`zh`, `ja`, `es`; nothing stored means English), kept as
+`attribution.lang` on the profile, order, enquiry or lead (`app/core/languages.py`). Wording is in
+`app/core/translations.py`, keyed by the English sentence; anything missing goes out in English. Team emails, admin codes
+and the newsletter stay as written. Error messages stay English in the API; the website translates them.
+
 ## Admin access
 Admins are ordinary website accounts with a role (`owner` or `admin`) kept in the account's Supabase `app_metadata`
 (server-writable only; no table needed). Signing in at `/secretadmin` takes the website password plus a 6-digit code
